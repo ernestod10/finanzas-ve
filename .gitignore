@@ -21,3 +21,6 @@ dist/
 
 # Facturas de calibración del lector: privadas, nunca al repo
 facturas/
+
+# Documentación local (no se publica en el repo)
+documentos/
