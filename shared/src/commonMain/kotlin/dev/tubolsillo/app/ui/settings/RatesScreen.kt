@@ -11,10 +11,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -23,13 +21,10 @@ import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -45,9 +40,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.tubolsillo.app.core.money.AmountNormalizer
 import dev.tubolsillo.app.core.money.MoneyFormatter
+import dev.tubolsillo.app.domain.usecase.ExchangeGapSummary
 import dev.tubolsillo.app.ui.components.GroupedGroup
 import dev.tubolsillo.app.ui.components.HeaderAction
 import dev.tubolsillo.app.ui.components.IOSScreen
+import dev.tubolsillo.app.ui.components.PrimaryButton
+import dev.tubolsillo.app.ui.components.SecondaryButton
+import dev.tubolsillo.app.ui.components.charts.TrendChart
+import dev.tubolsillo.app.ui.components.dayMonthLabel
+import dev.tubolsillo.app.ui.components.rateAsOfLabel
 import dev.tubolsillo.app.ui.theme.TNUM
 import org.koin.compose.viewmodel.koinViewModel
 
@@ -78,8 +79,12 @@ fun RatesScreen(
     val vesPerDollar by viewModel.vesPerDollar.collectAsState()
     val rateSource by viewModel.rateSource.collectAsState()
     val status by viewModel.status.collectAsState()
+    val statusError by viewModel.statusError.collectAsState()
     val busy by viewModel.busy.collectAsState()
     val lastFetch by viewModel.lastFetch.collectAsState()
+    val lastResult by viewModel.lastResult.collectAsState()
+    val offerManual by viewModel.offerManual.collectAsState()
+    val exchangeGap by viewModel.exchangeGap.collectAsState()
     var rateText by remember { mutableStateOf("") }
     var dropdownOpen by remember { mutableStateOf(false) }
 
@@ -95,7 +100,7 @@ fun RatesScreen(
     val spreadPct = if (bcvUsd > 0 && p2pUsdt > 0) ((p2pUsdt - bcvUsd) / bcvUsd) * 100.0 else 0.0
 
     IOSScreen(
-        title = "Tasas y Calculadora",
+        title = "Tasas y calculadora",
         onBack = onBack,
         actions = {
             if (!busy && rateSource != "MANUAL") {
@@ -126,52 +131,34 @@ fun RatesScreen(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text("BCV Dólar ($)", style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                fmt(dto.bcv_usd_bs),
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontFeatureSettings = TNUM,
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text("BCV Euro (€)", style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                fmt(dto.bcv_eur_bs),
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontFeatureSettings = TNUM,
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text("Binance P2P (1 USDT)", style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                fmt(dto.p2p_usdt_ves),
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontFeatureSettings = TNUM,
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                            )
-                        }
+                        RateRow(
+                            label = "BCV Dólar ($)",
+                            value = fmt(dto.bcv_usd_bs),
+                            caption = lastResult?.let {
+                                "BCV · " + rateAsOfLabel(it.bcvEffectiveAt, it.bcvStale, it.bcvFromCache)
+                            },
+                        )
+                        RateRow(
+                            label = "BCV Euro (€)",
+                            value = fmt(dto.bcv_eur_bs),
+                            caption = lastResult?.let {
+                                "BCV · " + rateAsOfLabel(it.bcvEffectiveAt, it.bcvStale, it.bcvFromCache)
+                            },
+                        )
+                        RateRow(
+                            label = "Binance P2P (1 USDT)",
+                            value = fmt(dto.p2p_usdt_ves),
+                            caption = lastResult?.let {
+                                "Paralelo · " + rateAsOfLabel(it.p2pEffectiveAt, it.p2pStale, it.p2pFromCache)
+                            },
+                        )
                         if (dto.bcv_usd_bs != null && dto.p2p_usdt_ves != null && dto.bcv_usd_bs > 0) {
                             HorizontalDivider(
                                 thickness = 0.5.dp,
                                 color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
                             )
-                            val pctRounded = kotlin.math.round(spreadPct * 10.0) / 10.0
-                            val usdtFor100Bcv = kotlin.math.round((100.0 * dto.bcv_usd_bs / dto.p2p_usdt_ves) * 100.0) / 100.0
+                            val currentGap = exchangeGap.current?.percent ?: spreadPct
+                            val usdtFor100Bcv = 100.0 * dto.bcv_usd_bs / dto.p2p_usdt_ves
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -182,12 +169,36 @@ fun RatesScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 Text(
-                                    text = "${if (pctRounded >= 0) "+" else ""}$pctRounded%  ($100 BCV = $usdtFor100Bcv USDT)",
+                                    text = signedPercent(currentGap) +
+                                        "  ($100 BCV = ${decimal2(usdtFor100Bcv)} USDT)",
                                     style = MaterialTheme.typography.bodySmall.copy(
                                         fontFeatureSettings = TNUM,
                                         fontWeight = FontWeight.SemiBold,
                                     ),
                                     color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            exchangeGap.change7Days?.let { change ->
+                                Text(
+                                    text = "Variación en 7 días: ${signedPoints(change)}",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = TNUM),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            exchangeGap.change30Days?.let { change ->
+                                Text(
+                                    text = "Variación en 30 días: ${signedPoints(change)}",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = TNUM),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (exchangeGap.series.size >= 2) {
+                                Spacer(Modifier.height(4.dp))
+                                TrendChart(
+                                    values = exchangeGap.series.map { it.percent },
+                                    xLabels = gapLabels(exchangeGap),
+                                    chartHeight = 72.dp,
+                                    semanticsValueFormatter = { signedPercent(it) },
                                 )
                             }
                         }
@@ -269,7 +280,7 @@ fun RatesScreen(
                         TextButton(
                             onClick = {
                                 clipboard.setText(AnnotatedString(plainVesForCopy))
-                                copiedMsg = "✓ Copiado: $plainVesForCopy Bs"
+                                copiedMsg = "Copiado: $plainVesForCopy Bs"
                             },
                         ) {
                             Icon(
@@ -348,12 +359,12 @@ fun RatesScreen(
                 modifier = Modifier.padding(top = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Button(
+                PrimaryButton(
                     onClick = { viewModel.refresh() },
                     enabled = !busy && rateSource != "MANUAL",
                     modifier = Modifier.weight(1f),
                 ) {
-                    Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.padding(end = 6.dp))
+                    Icon(Icons.Filled.Refresh, contentDescription = "Actualizar", modifier = Modifier.padding(end = 6.dp))
                     Text("Actualizar tasa")
                 }
                 if (busy) {
@@ -375,10 +386,18 @@ fun RatesScreen(
                 Text(
                     text = it,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = if (it.startsWith("✗")) MaterialTheme.colorScheme.error
+                    color = if (statusError) MaterialTheme.colorScheme.error
                     else MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(top = 6.dp),
                 )
+            }
+            if (offerManual) {
+                TextButton(
+                    onClick = { viewModel.selectSource("MANUAL") },
+                    modifier = Modifier.padding(top = 2.dp),
+                ) {
+                    Text("Fijar una tasa manual")
+                }
             }
 
             // --- Manual ---
@@ -400,7 +419,7 @@ fun RatesScreen(
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
-                OutlinedButton(
+                SecondaryButton(
                     enabled = rateText.isNotBlank(),
                     onClick = { viewModel.saveVesRate(rateText); rateText = "" },
                     modifier = Modifier.padding(start = 8.dp),
@@ -414,3 +433,65 @@ fun RatesScreen(
 
 private fun fmt(v: Double?): String =
     v?.let { MoneyFormatter.formatMinor((it * 100).toLong(), "VES") } ?: "—"
+
+@Composable
+private fun RateRow(label: String, value: String, caption: String?) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.bodyMedium)
+            caption?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontFeatureSettings = TNUM,
+                fontWeight = FontWeight.SemiBold,
+            ),
+            modifier = Modifier.padding(start = 8.dp),
+        )
+    }
+}
+
+/** Etiquetas del mini gráfico: primer día, mitad y hoy. */
+private fun gapLabels(gap: ExchangeGapSummary): List<String> {
+    if (gap.series.isEmpty()) return emptyList()
+    val first = gap.series.first()
+    val middle = gap.series[gap.series.size / 2]
+    val last = gap.series.last()
+    return listOf(first, middle, last)
+        .distinctBy { it.date }
+        .map { dayMonthLabel(it.date) }
+}
+
+/** "34,2 %" con coma decimal y signo solo si es negativo. */
+private fun signedPercent(value: Double): String {
+    val sign = if (value < -0.05) "−" else ""
+    return sign + decimal1(kotlin.math.abs(value)) + " %"
+}
+
+/** "+2,1 puntos" / "−1,4 puntos". */
+private fun signedPoints(value: Double): String {
+    val sign = if (value < 0) "−" else "+"
+    return sign + decimal1(kotlin.math.abs(value)) + " puntos"
+}
+
+private fun decimal1(value: Double): String {
+    val scaled = kotlin.math.round(value * 10.0).toLong()
+    return (scaled / 10).toString() + "," + kotlin.math.abs(scaled % 10).toString()
+}
+
+/** Dos decimales con coma: "71,43". */
+private fun decimal2(value: Double): String {
+    val scaled = kotlin.math.round(value * 100.0).toLong()
+    val cents = kotlin.math.abs(scaled % 100).toString().padStart(2, '0')
+    return (scaled / 100).toString() + "," + cents
+}

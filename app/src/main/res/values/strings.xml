@@ -1,4 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">TuBolsillo</string>
+
+    <string name="widget_rates_label">Tasas</string>
+    <string name="widget_rates_description">Dólar BCV y paralelo, brecha y cuándo se actualizaron</string>
+    <string name="widget_safe_label">Disponible para gastar</string>
+    <string name="widget_safe_description">Lo que puedes gastar hoy y el avance de tu presupuesto del mes</string>
+    <string name="widget_quick_expense_label">Registrar gasto</string>
+    <string name="widget_quick_expense_description">Abre el alta de un gasto sin pasar por Inicio</string>
 </resources>

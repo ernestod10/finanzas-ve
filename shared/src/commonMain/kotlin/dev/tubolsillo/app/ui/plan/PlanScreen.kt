@@ -12,10 +12,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -38,11 +41,13 @@ import dev.tubolsillo.app.domain.model.PlanMonthData
 import dev.tubolsillo.app.domain.model.PlanStatus
 import dev.tubolsillo.app.ui.components.GroupFooter
 import dev.tubolsillo.app.ui.components.GroupHeader
+import dev.tubolsillo.app.ui.components.EmptyState
 import dev.tubolsillo.app.ui.components.GroupRow
 import dev.tubolsillo.app.ui.components.GroupSeparator
 import dev.tubolsillo.app.ui.components.GroupedGroup
 import dev.tubolsillo.app.ui.components.HeaderAction
 import dev.tubolsillo.app.ui.components.IOSScreen
+import dev.tubolsillo.app.ui.components.LocalSnackbar
 import dev.tubolsillo.app.ui.components.ThinBar
 import dev.tubolsillo.app.ui.components.dayLabel
 import dev.tubolsillo.app.ui.components.formatDate
@@ -70,6 +75,7 @@ fun PlanScreen(
 
     var adding by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<PlanLineView?>(null) }
+    val snackbar = LocalSnackbar.current
 
     val categoryById = remember(categories) { categories.associateBy { it.id } }
     val overdue = remember(data) { data?.lines?.filter { it.isOverdue } ?: emptyList() }
@@ -78,8 +84,20 @@ fun PlanScreen(
         title = monthLabel(month),
         onBack = onBack,
         actions = {
-            HeaderAction("‹") { viewModel.previousMonth() }
-            HeaderAction("›") { viewModel.nextMonth() }
+            IconButton(onClick = { viewModel.previousMonth() }) {
+                Icon(
+                    Icons.Filled.ChevronLeft,
+                    contentDescription = "Mes anterior",
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
+            IconButton(onClick = { viewModel.nextMonth() }) {
+                Icon(
+                    Icons.Filled.ChevronRight,
+                    contentDescription = "Mes siguiente",
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
             HeaderAction("Agregar") { adding = true }
         },
     ) {
@@ -221,7 +239,7 @@ fun PlanScreen(
         item(key = "compare-f") {
             GroupFooter(
                 "El real son los movimientos del mes, sin transferencias entre tus cuentas. " +
-                    "Si enlazás una línea con su movimiento, la comparación es exacta."
+                    "Si enlazas una línea con su movimiento, la comparación es exacta."
             )
         }
 
@@ -293,24 +311,13 @@ fun PlanScreen(
 
         if (plan.isEmpty) {
             item(key = "empty") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 32.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = "Todavía no hay plan para este mes",
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                    Text(
-                        text = "Cargá tu sueldo y tus pagos fijos —seguro, alquiler, matrícula— " +
-                            "y los ves enfrentados a lo que de verdad entró y salió.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    HeaderAction("Agregar la primera línea") { adding = true }
-                }
+                EmptyState(
+                    title = "Todavía no hay plan para este mes",
+                    text = "Carga tu sueldo y tus pagos fijos —seguro, alquiler, matrícula— " +
+                        "y los ves enfrentados a lo que de verdad entró y salió.",
+                    actionLabel = "Agregar la primera línea",
+                    onAction = { adding = true },
+                )
             }
         }
 
@@ -348,7 +355,13 @@ fun PlanScreen(
                     item, label, amountText, currency, recurrence, dueAt, dayOfMonth, categoryId,
                 )
             },
-            onDelete = { viewModel.deleteItem(item.id) },
+            onDelete = {
+                viewModel.deleteItem(item.id)
+                snackbar?.show(
+                    message = "Línea «${item.label}» eliminada",
+                    actionLabel = "Deshacer",
+                ) { viewModel.restoreItem(item.id) }
+            },
         )
     }
 
@@ -397,10 +410,10 @@ private fun PlanHero(plan: PlanMonthData) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 32.dp, end = 32.dp, bottom = 4.dp),
+            .padding(start = 16.dp, end = 16.dp, bottom = 4.dp),
     ) {
         Text(
-            text = "TE QUEDA POR PAGAR",
+            text = "Te queda por pagar",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

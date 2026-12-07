@@ -32,6 +32,7 @@ val dbModule = module {
     single { get<TubolsilloDatabase>().savingsGoalDao() }
     single { get<TubolsilloDatabase>().splitDao() }
     single { get<TubolsilloDatabase>().subscriptionDao() }
+    single { get<TubolsilloDatabase>().personalLoanDao() }
 }
 
 /** Parsers por institución (el equivalente Koin del @IntoSet de Hilt). */

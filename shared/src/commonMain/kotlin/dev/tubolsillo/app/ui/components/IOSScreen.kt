@@ -154,7 +154,7 @@ fun LargeTitle(text: String, modifier: Modifier = Modifier) {
         text = text,
         style = MaterialTheme.typography.displayMedium.copy(fontWeight = FontWeight.Bold),
         color = MaterialTheme.colorScheme.onBackground,
-        modifier = modifier.padding(start = 32.dp, end = 16.dp, top = 4.dp, bottom = 10.dp),
+        modifier = modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp),
     )
 }
 

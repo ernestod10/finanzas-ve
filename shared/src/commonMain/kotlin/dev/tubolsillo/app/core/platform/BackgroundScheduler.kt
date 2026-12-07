@@ -11,4 +11,13 @@ interface BackgroundScheduler {
 
     /** Recordatorio diario de pagos que se acercan (tarjetas y cuotas). */
     fun scheduleDailyReminders() {}
+
+    /** Refresco periódico de tasas con reintento (WorkManager, único por nombre). */
+    fun scheduleRatesRefresh() {}
+
+    /** Respaldo automático periódico: "DAILY" o "WEEKLY". */
+    fun scheduleAutoBackup(frequency: String) {}
+
+    /** Cancela el respaldo automático al desactivarlo. */
+    fun cancelAutoBackup() {}
 }

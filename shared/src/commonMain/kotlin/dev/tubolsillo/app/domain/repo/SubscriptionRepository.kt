@@ -26,4 +26,7 @@ class SubscriptionRepository(
         subscriptionDao.update(id, name.trim(), amountMinor, currency, dayOfMonth.coerceIn(1, 31))
 
     suspend fun archive(id: Long) = subscriptionDao.archive(id)
+
+    /** Deshace un archivo: la misma fila vuelve a la lista. */
+    suspend fun restore(id: Long) = subscriptionDao.restore(id)
 }

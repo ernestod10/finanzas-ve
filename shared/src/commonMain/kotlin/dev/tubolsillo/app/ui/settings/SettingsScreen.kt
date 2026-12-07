@@ -13,30 +13,40 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Handshake
 import androidx.compose.material.icons.filled.Savings
 import androidx.compose.material.icons.filled.Subscriptions
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.CurrencyExchange
+import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.RateReview
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.SaveAlt
+import androidx.compose.material.icons.filled.SyncProblem
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,19 +59,32 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.tubolsillo.app.core.crypto.SecretStore
+import dev.tubolsillo.app.core.platform.BackgroundScheduler
+import dev.tubolsillo.app.core.platform.WidgetUpdater
+import dev.tubolsillo.app.core.platform.canEnableAppLock
+import dev.tubolsillo.app.core.platform.rememberAppLockAvailability
+import dev.tubolsillo.app.core.platform.rememberFolderPicker
 import dev.tubolsillo.app.core.platform.rememberJsonExportPicker
 import dev.tubolsillo.app.core.platform.rememberJsonImportPicker
 import dev.tubolsillo.app.core.platform.rememberPermissionActions
 import dev.tubolsillo.app.domain.repo.SettingsRepository
+import dev.tubolsillo.app.domain.repo.SyncHealthRepository
 import dev.tubolsillo.app.domain.repo.UpdateState
 import dev.tubolsillo.app.ui.components.DisclosureChevron
 import dev.tubolsillo.app.ui.components.GroupFooter
 import dev.tubolsillo.app.ui.components.GroupHeader
 import dev.tubolsillo.app.ui.components.GroupedGroup
 import dev.tubolsillo.app.ui.components.IOSScreen
+import dev.tubolsillo.app.ui.components.LocalSnackbar
+import dev.tubolsillo.app.ui.components.relativeTime
 import dev.tubolsillo.app.ui.theme.AppAccent
+import dev.tubolsillo.app.ui.theme.TubolsilloColors
+import dev.tubolsillo.app.ui.widget.WidgetUi
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
@@ -75,13 +98,18 @@ fun SettingsScreen(
     onRatesClick: () -> Unit,
     onBinanceClick: () -> Unit,
     onEventsClick: () -> Unit,
+    onSyncHealthClick: () -> Unit = {},
     onPortalClick: () -> Unit = {},
     onReviewClick: () -> Unit = {},
+    onCsvImportClick: () -> Unit = {},
+    onScreenshotImportClick: () -> Unit = {},
     onAiModelClick: () -> Unit = {},
     onCreditsClick: () -> Unit = {},
     onClassifierClick: () -> Unit = {},
     onSavingsClick: () -> Unit = {},
+    onLoansClick: () -> Unit = {},
     onSubscriptionsClick: () -> Unit = {},
+    onArchivedAccountsClick: () -> Unit = {},
     exportViewModel: ExportViewModel = koinViewModel(),
     updateViewModel: UpdateViewModel = koinViewModel(),
 ) {
@@ -101,14 +129,83 @@ fun SettingsScreen(
         }
     }
     val settings: SettingsRepository = koinInject()
+    val syncHealth: SyncHealthRepository = koinInject()
+    val healthBySource by syncHealth.observe().collectAsState(initial = emptyMap())
+    val hasSyncFailures = healthBySource.values.any { it.consecutiveFailures > 0 }
     val scope = rememberCoroutineScope()
+    val snackbar = LocalSnackbar.current
+    val secretStore: SecretStore = koinInject()
+    val backgroundScheduler: BackgroundScheduler = koinInject()
+    val autoBackupEnabled by settings.autoBackupEnabled.collectAsState()
+    val autoBackupFrequency by settings.autoBackupFrequency.collectAsState()
+    val lastAutoBackupAt by settings.lastAutoBackupAt.collectAsState()
+    val autoBackupRunning by exportViewModel.autoBackupRunning.collectAsState()
+    var showAutoBackupPassword by remember { mutableStateOf(false) }
+    var autoBackupFolderIntent by remember { mutableStateOf(AutoBackupFolderIntent.Enable) }
+    val folderPicker = rememberFolderPicker { uri ->
+        if (uri == null) {
+            autoBackupFolderIntent = AutoBackupFolderIntent.Enable
+        } else {
+            scope.launch { settings.setAutoBackupTreeUri(uri) }
+            if (autoBackupFolderIntent == AutoBackupFolderIntent.Enable ||
+                secretStore.autoBackupPassword().isNullOrBlank()
+            ) {
+                showAutoBackupPassword = true
+            } else {
+                snackbar?.show("Carpeta de respaldo actualizada")
+            }
+        }
+    }
+    LaunchedEffect(exportViewModel) {
+        exportViewModel.autoBackupOutcome.collect { outcome ->
+            if (outcome.needsFolderPermission) {
+                snackbar?.show(outcome.message, actionLabel = "Elegir") {
+                    autoBackupFolderIntent = AutoBackupFolderIntent.Rechoose
+                    folderPicker()
+                }
+            } else {
+                snackbar?.show(outcome.message)
+            }
+        }
+    }
+    val setAutoBackupFrequency: (String) -> Unit = { frequency ->
+        scope.launch {
+            settings.setAutoBackupFrequency(frequency)
+            backgroundScheduler.scheduleAutoBackup(frequency)
+        }
+    }
     val darkMode by settings.darkMode.collectAsState(initial = "SYSTEM")
-    val accentKey by settings.accentColor.collectAsState(initial = "EMERALD")
+    val accentKey by settings.accentColor.collectAsState(initial = AppAccent.DEFAULT_KEY)
     val autoSyncPortals by settings.autoSyncPortals.collectAsState()
+    val budgetAlerts by settings.budgetAlertsEnabled.collectAsState()
     val appLock by settings.appLockEnabled.collectAsState()
+    val widgetsShowAmounts by settings.widgetsShowAmounts.collectAsState()
+    val showWidgetAmounts = WidgetUi.showAmounts(widgetsShowAmounts, appLock)
+    val widgetUpdater: WidgetUpdater = koinInject()
+    val appLockAvailability = rememberAppLockAvailability()
+    val onAppLockChange: (Boolean) -> Unit = { checked ->
+        if (checked && !canEnableAppLock(appLockAvailability)) {
+            snackbar?.show("Configura huella o PIN del teléfono para usar el bloqueo")
+        } else {
+            scope.launch {
+                settings.setAppLock(checked)
+                widgetUpdater.refresh()
+            }
+        }
+    }
     val currentAccent = AppAccent.fromKey(accentKey)
-    val themeAction: (String) -> Unit = { mode -> scope.launch { settings.setDarkMode(mode) } }
-    val accentAction: (AppAccent) -> Unit = { accent -> scope.launch { settings.setAccentColor(accent.key) } }
+    val themeAction: (String) -> Unit = { mode ->
+        scope.launch {
+            settings.setDarkMode(mode)
+            widgetUpdater.refresh()
+        }
+    }
+    val accentAction: (AppAccent) -> Unit = { accent ->
+        scope.launch {
+            settings.setAccentColor(accent.key)
+            widgetUpdater.refresh()
+        }
+    }
 
     IOSScreen(title = "Menú") {
         item(key = "dinero-h") { GroupHeader("Tu dinero") }
@@ -120,11 +217,39 @@ fun SettingsScreen(
                 LinkRow(Icons.Filled.Savings, Color(0xFF1F7A3D), "Ahorro",
                     "Metas con monto y cuánto apartar por mes", onSavingsClick)
                 Separator()
+                LinkRow(Icons.Filled.Handshake, Color(0xFF0E7A54), "Préstamos",
+                    "Lo que te deben y lo que debes, con su saldo", onLoansClick)
+                Separator()
                 LinkRow(Icons.Filled.Subscriptions, Color(0xFF2E6E9E), "Suscripciones",
-                    "Lo que pagás cada mes, cuánto y qué día", onSubscriptionsClick)
+                    "Lo que pagas cada mes, cuánto y qué día", onSubscriptionsClick)
                 Separator()
                 LinkRow(Icons.Filled.AutoAwesome, Color(0xFF7A3FA0), "Clasificar movimientos",
                     "Sugiere categoría para los movimientos sin ella", onClassifierClick)
+                Separator()
+                LinkRow(Icons.Filled.Archive, Color(0xFF6E6E73), "Cuentas archivadas",
+                    "Cuentas que ya no se muestran en Inicio", onArchivedAccountsClick)
+                Separator()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { scope.launch { settings.setBudgetAlertsEnabled(!budgetAlerts) } }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Avisos de presupuesto", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            "Te aviso cuando una categoría se acerca o supera su límite",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    androidx.compose.material3.Switch(
+                        checked = budgetAlerts,
+                        onCheckedChange = { checked -> scope.launch { settings.setBudgetAlertsEnabled(checked) } },
+                    )
+                }
             }
         }
 
@@ -136,15 +261,44 @@ fun SettingsScreen(
             }
         }
 
-        item(key = "captura-h") { GroupHeader("Captura y conexiones") }
+        item(key = "captura-h") { GroupHeader("Captura") }
         item(key = "captura") {
             GroupedGroup {
+                PermissionRow(
+                    title = "Notificaciones",
+                    subtitle = "Permite que la app te avise de capturas y recordatorios",
+                    done = permissions.state.postNotifications,
+                    onClick = permissions.requestPostNotifications,
+                )
+                Separator()
+                PermissionRow(
+                    title = "Acceso a notificaciones",
+                    subtitle = "Con este permiso, TuBolsillo lee las notificaciones de tus bancos",
+                    done = permissions.state.notificationListener,
+                    onClick = permissions.openNotificationAccessSettings,
+                )
+                Separator()
+                PermissionRow(
+                    title = "Optimización de batería",
+                    subtitle = "Para que la captura siga en segundo plano, permite que TuBolsillo no se optimice",
+                    done = permissions.state.batteryUnrestricted,
+                    onClick = permissions.requestBatteryUnrestricted,
+                )
+                Separator()
                 LinkRow(
                     Icons.Filled.RateReview,
                     Color(0xFF7A3FA0),
                     "Revisión de capturas",
-                    "Lo que el parser no pudo leer",
+                    "Lo que el lector no pudo leer",
                     onReviewClick,
+                )
+                Separator()
+                LinkRow(
+                    Icons.Filled.DocumentScanner,
+                    Color(0xFF2FA36B),
+                    "Analizar captura",
+                    "Crea compras de Cashea o Ubii desde una imagen",
+                    onScreenshotImportClick,
                 )
             }
         }
@@ -152,6 +306,16 @@ fun SettingsScreen(
         item(key = "datos-h") { GroupHeader("Conexiones") }
         item(key = "datos") {
             GroupedGroup {
+                LinkRow(
+                    Icons.Filled.SyncProblem,
+                    Color(0xFFC0392B),
+                    "Estado de conexiones",
+                    if (hasSyncFailures) "Hay sincronizaciones con fallas"
+                    else "Última sincronización de cada fuente",
+                    onSyncHealthClick,
+                    showAlert = hasSyncFailures,
+                )
+                Separator()
                 LinkRow(Icons.Filled.CurrencyExchange, Color(0xFF2A7C13), "Tasa de cambio",
                     "Bolívares por dólar para el total en USD", onRatesClick)
                 Separator()
@@ -180,8 +344,8 @@ fun SettingsScreen(
                     )
                 }
                 Separator()
-                LinkRow(Icons.Filled.NotificationsActive, Color(0xFF7A3FA0), "Capturas",
-                    "Registro crudo de capturas y push, con replay", onEventsClick)
+                LinkRow(Icons.Filled.NotificationsActive, Color(0xFF7A3FA0), "Registro de capturas",
+                    "Registro de capturas y notificaciones, con reproceso", onEventsClick)
                 Separator()
                 LinkRow(Icons.Filled.CurrencyExchange, Color(0xFFB08A3E), "Binance",
                     "Saldos, depósitos, retiros, P2P y Binance Pay", onBinanceClick)
@@ -194,7 +358,7 @@ fun SettingsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { scope.launch { settings.setAppLock(!appLock) } }
+                        .clickable { onAppLockChange(!appLock) }
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -209,7 +373,39 @@ fun SettingsScreen(
                     }
                     androidx.compose.material3.Switch(
                         checked = appLock,
-                        onCheckedChange = { checked -> scope.launch { settings.setAppLock(checked) } },
+                        onCheckedChange = onAppLockChange,
+                    )
+                }
+                Separator()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            scope.launch {
+                                settings.setWidgetsShowAmounts(!showWidgetAmounts)
+                                widgetUpdater.refresh()
+                            }
+                        }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Mostrar montos en widgets", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            "Si está desactivado, el widget de disponible siempre muestra \"Oculto\"",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    androidx.compose.material3.Switch(
+                        checked = showWidgetAmounts,
+                        onCheckedChange = { checked ->
+                            scope.launch {
+                                settings.setWidgetsShowAmounts(checked)
+                                widgetUpdater.refresh()
+                            }
+                        },
                     )
                 }
             }
@@ -219,13 +415,115 @@ fun SettingsScreen(
         item(key = "respaldo") {
             GroupedGroup {
                 LinkRow(Icons.Filled.SaveAlt, Color(0xFF3E7C74), "Exportar respaldo",
-                    "Toda tu data a un JSON, incluye capturas crudas") {
-                    showExportPassword = true
-                }
+                    "Toda tu data a un JSON, incluye capturas crudas",
+                    onClick = { showExportPassword = true })
                 Separator()
                 LinkRow(Icons.Filled.Restore, Color(0xFF2E5E43), "Restaurar respaldo",
-                    "Importar un JSON o un respaldo cifrado") {
-                    importPicker()
+                    "Importar un JSON o un respaldo cifrado",
+                    onClick = { importPicker() })
+                Separator()
+                LinkRow(Icons.Filled.UploadFile, Color(0xFF3E6B9E), "Importar estado de cuenta (CSV)",
+                    "Cargar movimientos desde el archivo del banco", onCsvImportClick)
+                Separator()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Respaldo automático", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            text = if (autoBackupEnabled) {
+                                val last = lastAutoBackupAt
+                                if (last == null) {
+                                    "Todavía no se hizo ninguno · " + frequencyLabel(autoBackupFrequency)
+                                } else {
+                                    "Último: ${relativeTime(last)} · " + frequencyLabel(autoBackupFrequency)
+                                }
+                            } else {
+                                "Copia cifrada a una carpeta que elijas"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    androidx.compose.material3.Switch(
+                        checked = autoBackupEnabled,
+                        onCheckedChange = { checked ->
+                            if (checked) {
+                                autoBackupFolderIntent = AutoBackupFolderIntent.Enable
+                                folderPicker()
+                            } else {
+                                scope.launch {
+                                    backgroundScheduler.cancelAutoBackup()
+                                    settings.setAutoBackupEnabled(false)
+                                    settings.setAutoBackupTreeUri(null)
+                                    secretStore.clearAutoBackupPassword()
+                                }
+                            }
+                        },
+                    )
+                }
+                if (autoBackupEnabled) {
+                    Separator()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Frecuencia",
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SegmentedOption(
+                                label = "Diario",
+                                selected = autoBackupFrequency == "DAILY",
+                                onClick = { setAutoBackupFrequency("DAILY") },
+                            )
+                            SegmentedOption(
+                                label = "Semanal",
+                                selected = autoBackupFrequency == "WEEKLY",
+                                onClick = { setAutoBackupFrequency("WEEKLY") },
+                            )
+                        }
+                    }
+                    Separator()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !autoBackupRunning) {
+                                exportViewModel.backupNow()
+                            }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Respaldar ahora",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                text = if (autoBackupRunning) "Guardando…"
+                                else "Exporta y cifra en la carpeta elegida",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (autoBackupRunning) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        } else {
+                            DisclosureChevron()
+                        }
+                    }
                 }
             }
         }
@@ -287,6 +585,7 @@ fun SettingsScreen(
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                                 .clickable { accentAction(accent) }
                                 .padding(horizontal = 4.dp, vertical = 2.dp),
                         ) {
@@ -376,6 +675,92 @@ fun SettingsScreen(
             },
         )
     }
+
+    if (showAutoBackupPassword) {
+        AutoBackupPasswordDialog(
+            onDismiss = { showAutoBackupPassword = false },
+            onConfirm = { password ->
+                showAutoBackupPassword = false
+                scope.launch {
+                    secretStore.saveAutoBackupPassword(password)
+                    settings.setAutoBackupEnabled(true)
+                    backgroundScheduler.scheduleAutoBackup(autoBackupFrequency)
+                    snackbar?.show("Respaldo automático activado")
+                }
+            },
+        )
+    }
+}
+
+private enum class AutoBackupFolderIntent { Enable, Rechoose }
+
+private fun frequencyLabel(frequency: String): String =
+    if (frequency == "WEEKLY") "Semanal" else "Diario"
+
+/**
+ * Pide la contraseña del respaldo automático dos veces. Sin ella el respaldo
+ * cifrado no se puede restaurar, por eso el mínimo de 8 caracteres.
+ */
+@Composable
+private fun AutoBackupPasswordDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var password by remember { mutableStateOf("") }
+    var repeated by remember { mutableStateOf("") }
+    val valid = password.length >= 8 && password == repeated
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Contraseña del respaldo automático") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Sin esta contraseña el respaldo no se puede restaurar.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("Contraseña") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = repeated,
+                    onValueChange = { repeated = it },
+                    label = { Text("Repetir contraseña") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (password.isNotEmpty() && password.length < 8) {
+                    Text(
+                        text = "Usa al menos 8 caracteres.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                } else if (repeated.isNotEmpty() && password != repeated) {
+                    Text(
+                        text = "Las contraseñas no coinciden.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = valid, onClick = { onConfirm(password) }) {
+                Text("Activar")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancelar") }
+        },
+    )
 }
 
 /**
@@ -495,6 +880,7 @@ private fun LinkRow(
     title: String,
     subtitle: String,
     onClick: () -> Unit,
+    showAlert: Boolean = false,
 ) {
     Row(
         modifier = Modifier
@@ -535,6 +921,14 @@ private fun LinkRow(
             }
         }
         Spacer(Modifier.width(6.dp))
+        if (showAlert) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .background(TubolsilloColors.negative, CircleShape),
+            )
+            Spacer(Modifier.width(8.dp))
+        }
         DisclosureChevron()
     }
 }
@@ -570,7 +964,19 @@ private fun PermissionRow(
                 fontWeight = FontWeight.Medium,
             )
         } else {
-            DisclosureChevron()
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = "Falta activar",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "Activar",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
         }
     }
 }
@@ -585,7 +991,7 @@ private fun SegmentedOption(
 ) {
     Box(
         modifier = modifier
-            .heightIn(min = 32.dp)
+            .heightIn(min = 48.dp)
             .background(
                 color = if (selected) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.surfaceVariant,

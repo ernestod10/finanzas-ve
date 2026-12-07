@@ -22,6 +22,9 @@ interface TransferPairDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(pairs: List<TransferPairEntity>)
 
+    @Query("DELETE FROM transfer_pairs WHERE id = :id")
+    suspend fun delete(id: Long)
+
     @Query("UPDATE transfer_pairs SET isConfirmed = 1 WHERE id = :id")
     suspend fun confirm(id: Long)
     @Query("SELECT * FROM transfer_pairs")

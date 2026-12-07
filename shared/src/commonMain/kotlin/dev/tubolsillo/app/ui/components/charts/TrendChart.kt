@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.tubolsillo.app.core.money.MoneyFormatter
 
 /**
  * Línea de evolución con relleno degradado debajo, sin grilla ni eje Y: el
@@ -39,12 +40,13 @@ fun TrendChart(
     modifier: Modifier = Modifier,
     lineColor: Color = MaterialTheme.colorScheme.primary,
     chartHeight: Dp = 140.dp,
+    semanticsValueFormatter: (Double) -> String = { MoneyFormatter.formatUsd(it) },
 ) {
     if (values.size < 2) return
 
     // La gráfica es decorativa sin esto: se resume la serie para TalkBack.
     val description = "Serie de " + values.size + " puntos, de " +
-        values.first().toString().take(8) + " a " + values.last().toString().take(8)
+        semanticsValueFormatter(values.first()) + " a " + semanticsValueFormatter(values.last())
 
     Column(modifier = modifier.fillMaxWidth()) {
         Canvas(

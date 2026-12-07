@@ -2,6 +2,7 @@ package dev.tubolsillo.app.domain.model
 
 import dev.tubolsillo.app.core.db.entity.AccountEntity
 import dev.tubolsillo.app.core.db.entity.InstallmentEntity
+import dev.tubolsillo.app.core.db.entity.TransactionEntity
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -65,7 +66,7 @@ class CreditsBuilderTest {
     }
 
     @Test
-    fun `cashea toma la deuda de las cuotas pendientes, no del saldo`() {
+    fun `cashea toma la deuda del saldo y las cuotas son su desglose`() {
         val cashea = account(id = 2, kind = AccountKind.BNPL, balance = -1_500_000, name = "Cashea")
         val installments = listOf(
             installment(2, dueAt = 1_000, amount = 500_000, status = "PAID"),
@@ -73,12 +74,28 @@ class CreditsBuilderTest {
             installment(2, dueAt = 3_000, amount = 500_000, status = "PENDING"),
         )
         val item = CreditsBuilder.build(listOf(cashea), mapOf(2L to installments)).items.single()
-        assertEquals(1_000_000, item.debtMinor)
+        assertEquals(1_500_000, item.debtMinor)
+        assertEquals(1_000_000, item.pendingInstallmentsMinor)
+        assertEquals(500_000, item.unassignedMinor)
         assertEquals(2, item.pendingInstallments)
         assertEquals(1, item.paidInstallments)
         assertEquals(2_000, item.dueAt)
         assertEquals(500_000, item.nextInstallmentMinor)
         assertEquals(500_000, item.dueAmountMinor)
+    }
+
+    @Test
+    fun `una cuota vencida se marca como vencida`() {
+        val cashea = account(id = 2, kind = AccountKind.BNPL, balance = -500_000)
+        val installments = listOf(installment(2, dueAt = 1_000, amount = 500_000, status = "PENDING"))
+        val item = CreditsBuilder.build(
+            accounts = listOf(cashea),
+            installmentsByAccount = mapOf(2L to installments),
+            todayMs = 1_000L + 3L * 86_400_000L,
+        ).items.single()
+        assertEquals(3, item.overdueDays)
+        assertTrue(item.isOverdue)
+        assertEquals(3, item.installmentLines.single().overdueDays)
     }
 
     @Test
@@ -119,6 +136,49 @@ class CreditsBuilderTest {
         val item = CreditsBuilder.build(listOf(card), emptyMap()).cards.single()
         assertEquals(13_993_866, item.debtMinor)
         assertEquals(2_006_134, item.availableMinor)
+    }
+
+    @Test
+    fun `una cuota capturada guarda la fecha del aviso de Cashea`() {
+        val cashea = account(id = 12, kind = AccountKind.BNPL, balance = -5_000)
+        val captured = TransactionEntity(
+            id = 90,
+            accountId = 12,
+            occurredAt = 8_000,
+            amountMinor = 5_000,
+            currency = "VES",
+            description = "Cashea · pago de cuota",
+            category = TransactionCategory.TRANSFER.key,
+            status = "CONFIRMED",
+            source = SourceType.NOTIFICATION.key,
+        )
+        val installments = listOf(
+            InstallmentEntity(
+                accountId = 12,
+                dueAt = 7_000,
+                amountMinor = 5_000,
+                currency = "VES",
+                status = "PAID",
+                paymentTxId = 90,
+                paymentKind = InstallmentPaymentKind.CAPTURED.key,
+            ),
+        )
+        val line = CreditsBuilder.build(
+            accounts = listOf(cashea),
+            installmentsByAccount = mapOf(12L to installments),
+            transactionsById = mapOf(90L to captured),
+        ).items.single().installmentLines.single()
+        assertTrue(line.isCaptured)
+        assertEquals(8_000L, line.paymentAt)
+    }
+
+    @Test
+    fun `un saldo positivo es saldo a favor y no suma deuda`() {
+        val cashea = account(id = 11, kind = AccountKind.BNPL, balance = 50_000)
+        val item = CreditsBuilder.build(listOf(cashea), emptyMap()).items.single()
+        assertEquals(0L, item.debtMinor)
+        assertEquals(50_000L, item.advanceMinor)
+        assertEquals(0L, CreditsBuilder.build(listOf(cashea), emptyMap()).debtByCurrency["VES"])
     }
 
     @Test

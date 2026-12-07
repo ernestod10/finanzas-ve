@@ -54,7 +54,6 @@ fun DonutChart(
         contentAlignment = Alignment.Center,
     ) {
         // Resumen para lectores de pantalla: cada porción con su porcentaje.
-        val total = slices.sumOf { it.value }.takeIf { it > 0 } ?: 1.0
         val description = slices.joinToString("; ") {
             it.label + " " + ((it.value / total) * 100).toInt() + " por ciento"
         }

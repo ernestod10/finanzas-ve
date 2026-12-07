@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AccountBalanceWallet
@@ -35,17 +34,17 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.tubolsillo.app.core.money.Currency
 import dev.tubolsillo.app.core.money.MoneyFormatter
 import dev.tubolsillo.app.domain.model.AccountBalanceView
 import dev.tubolsillo.app.domain.model.AccountKind
 import dev.tubolsillo.app.ui.theme.TNUM
 import dev.tubolsillo.app.ui.theme.TubolsilloColors
+import dev.tubolsillo.app.ui.theme.TubolsilloShapes
 import kotlin.math.abs
 import org.jetbrains.compose.resources.painterResource
 
-private val TileShape = RoundedCornerShape(12.dp)
+private val TileShape = TubolsilloShapes.tile
 private val TileHeight = 96.dp
 
 /**
@@ -96,7 +95,7 @@ fun AccountTile(
                 Spacer(Modifier.weight(1f))
                 if (kind.isDebt) {
                     Text(
-                        text = if (kind == AccountKind.BNPL) "BNPL" else "TDC",
+                        text = if (kind == AccountKind.BNPL) "Cuotas" else "Tarjeta",
                         style = MaterialTheme.typography.labelSmall,
                         color = ink.copy(alpha = 0.75f),
                     )
@@ -106,7 +105,6 @@ fun AccountTile(
                 Text(
                     text = view.name,
                     style = MaterialTheme.typography.bodySmall.copy(
-                        fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                     ),
                     color = ink,
@@ -118,8 +116,7 @@ fun AccountTile(
                 // donde "Bs. 160.000,00" no.
                 Text(
                     text = tileValue(view),
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontSize = 13.sp,
+                    style = MaterialTheme.typography.labelSmall.copy(
                         fontWeight = FontWeight.Bold,
                         fontFeatureSettings = TNUM,
                     ),
@@ -215,7 +212,7 @@ private fun InstitutionMark(view: AccountBalanceView, kind: AccountKind) {
     val logo = institutionLogo(view.institutionKey)
     if (logo != null) {
         Surface(
-            shape = RoundedCornerShape(7.dp),
+            shape = TubolsilloShapes.chip,
             color = Color.White,
             modifier = Modifier.size(26.dp),
         ) {

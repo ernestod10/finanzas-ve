@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -23,6 +22,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.tubolsillo.app.ui.theme.TNUM
 import dev.tubolsillo.app.ui.theme.TubolsilloColors
+import dev.tubolsillo.app.ui.theme.TubolsilloShapes
 
 /**
  * Tarjeta de métrica del período: rótulo, cifra y —si hay período anterior—
@@ -61,7 +61,7 @@ fun MetricCard(
                     .size(28.dp)
                     .background(
                         color = MaterialTheme.colorScheme.primaryContainer,
-                        shape = RoundedCornerShape(9.dp),
+                        shape = TubolsilloShapes.chip,
                     ),
                 contentAlignment = Alignment.Center,
             ) {

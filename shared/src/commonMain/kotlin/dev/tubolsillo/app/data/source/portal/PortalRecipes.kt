@@ -88,15 +88,20 @@ object PortalRecipes {
 
     val MERCANTIL_PA = PortalRecipe(
         institution = Institution.MERCANTIL_PA,
-        version = 2,
+        version = 3,
+        // Verificado contra el portal real: login #UserName/UserId y la tabla
+        // de estado de cuenta es un DataTable con columnas
+        // Fecha | Descripción | No. de Referencia | Débito | Crédito | Saldo.
+        // La fecha viene como "01/DIC/2026" y PortalJs la normaliza a 01/12/2026.
         userSelector = "#UserName, input[name=UserId]",
         passSelector = "input[type=password]",
         submitSelector = "button.btn-login, button[name=login], button[type=submit]",
-        rowsSelector = "table tr, [role=row]",
+        rowsSelector = "table tbody tr, [role=row]",
         signPolicy = SignPolicy.DEBIT_CREDIT_COLUMNS,
         dateFormat = "dd/MM/yyyy",
         currency = "USD",
         timeZoneId = "America/Panama",
+        settleMs = 2_000,
     )
 
     val TODOTICKET = PortalRecipe(

@@ -72,7 +72,7 @@ class DueRemindersTest {
     }
 
     @Test
-    fun `ignora lo que vence lejos, lo pagado y lo vencido`() {
+    fun `avisa la cuota vencida y sigue ignorando lo lejano y lo pagado`() {
         val now = day(2026, 11, 1)
         val alerts = DueReminders.compute(
             listOf(cashea),
@@ -83,7 +83,24 @@ class DueRemindersTest {
             ),
             now,
         )
-        assertTrue(alerts.isEmpty())
+        assertEquals(1, alerts.size)
+        assertTrue(alerts.first().title.contains("vencida"))
+        assertEquals(-2, alerts.first().daysLeft)
+    }
+
+    @Test
+    fun `no avisa cuotas vencidas hace mas de treinta dias`() {
+        val now = day(2026, 12, 1)
+        val alerts = DueReminders.compute(
+            listOf(cashea),
+            listOf(
+                installment(1, day(2026, 10, 31)),
+                installment(2, day(2026, 11, 10)),
+            ),
+            now,
+        )
+        assertEquals(1, alerts.size)
+        assertTrue(alerts.single().key.startsWith("installment:2:"))
     }
 
     @Test

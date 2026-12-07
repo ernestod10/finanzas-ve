@@ -10,7 +10,7 @@ enum class AccountKind(val key: String, val displayName: String, val isDebt: Boo
     CASH("CASH", "Efectivo", false),
     CRYPTO("CRYPTO", "Crypto", false),
     CREDIT_CARD("CREDIT_CARD", "Tarjeta de crédito", true),
-    BNPL("BNPL", "BNPL (Cashea)", true),
+    BNPL("BNPL", "Cuotas (Cashea)", true),
     OTHER("OTHER", "Otra", false);
 
     companion object {

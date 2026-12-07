@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -23,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import dev.tubolsillo.app.ui.components.PrimaryButton
 
 /**
  * Pantalla de bloqueo: cubre toda la app (también los diálogos) cuando el
@@ -70,7 +70,7 @@ fun LockScreen(
                 textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(6.dp))
-            Button(onClick = onUnlock) { Text("Desbloquear") }
+            PrimaryButton(onClick = onUnlock) { Text("Desbloquear") }
         }
     }
 }

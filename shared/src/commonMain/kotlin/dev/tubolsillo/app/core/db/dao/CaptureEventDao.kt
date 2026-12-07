@@ -8,6 +8,12 @@ import androidx.room.Update
 import dev.tubolsillo.app.core.db.entity.CaptureEventEntity
 import kotlinx.coroutines.flow.Flow
 
+/** Cantidad de capturas por veredicto en una ventana de tiempo. */
+data class CaptureStatusCount(
+    val parseStatus: String,
+    val count: Int,
+)
+
 @Dao
 interface CaptureEventDao {
 
@@ -20,6 +26,13 @@ interface CaptureEventDao {
             "ORDER BY capturedAt DESC LIMIT :limit"
     )
     fun observeByStatus(statuses: List<String>, limit: Int): Flow<List<CaptureEventEntity>>
+
+    /** Conteo por veredicto desde [since] (epoch ms), para el resumen de salud. */
+    @Query(
+        "SELECT parseStatus AS parseStatus, COUNT(*) AS count " +
+            "FROM capture_events WHERE capturedAt >= :since GROUP BY parseStatus"
+    )
+    fun observeStatusCountsSince(since: Long): Flow<List<CaptureStatusCount>>
 
     @Query("UPDATE capture_events SET parseStatus = :status WHERE id = :id")
     suspend fun setStatus(id: Long, status: String)

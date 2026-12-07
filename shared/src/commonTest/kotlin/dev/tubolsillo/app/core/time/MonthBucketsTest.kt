@@ -33,6 +33,15 @@ class MonthBucketsTest {
     }
 
     @Test
+    fun `un mes despues del 31 de enero cae el 28 de febrero`() {
+        val jan31 = MonthBuckets.dateIn("2026-01", 31, utc)
+        assertEquals(
+            MonthBuckets.dateIn("2026-02", 28, utc),
+            MonthBuckets.dateInMonths(jan31, 1, utc),
+        )
+    }
+
+    @Test
     fun `dia 31 en febrero cae el 28`() {
         assertEquals(
             MonthBuckets.dateIn("2026-02", 28, utc),

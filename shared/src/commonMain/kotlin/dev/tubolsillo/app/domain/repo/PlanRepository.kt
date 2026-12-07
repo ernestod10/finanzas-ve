@@ -96,6 +96,13 @@ class PlanRepository(
         }
     }
 
+    /** Deshace [deleteItem]: la línea vuelve con su estado mensual conciliado. */
+    suspend fun restoreItem(itemId: Long) {
+        planItemDao.getById(itemId)?.let {
+            planItemDao.update(it.copy(isActive = true, updatedAt = nowMillis()))
+        }
+    }
+
     /** Marca pendiente/pagado a mano, sin enlazar transacción. */
     suspend fun setStatus(itemId: Long, month: String, status: PlanStatus) {
         val existing = planItemStateDao.getState(itemId, month)

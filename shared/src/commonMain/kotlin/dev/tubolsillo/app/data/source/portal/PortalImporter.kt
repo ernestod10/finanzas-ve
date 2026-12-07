@@ -229,15 +229,6 @@ class PortalImporter(
             // Lectura vieja: el disponible de la tarjeta se guardaba como deuda.
             accountRepository.clearLastBalance(card.id)
         }
-        println(
-            "PortalImport: TDC " + recipe.institution.key +
-                " mask=" + extra.mask +
-                " deuda=" + extra.debtMinor +
-                " disp=" + extra.availableMinor +
-                " limite=" + extra.limitMinor +
-                " min=" + extra.minPaymentMinor +
-                " vence=" + extra.dueAt
-        )
     }
 
     /** Busca la transacción ya registrada: clave exacta, vecinas, y día. */

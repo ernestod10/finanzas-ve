@@ -14,6 +14,12 @@ data class LocalModelStatus(
     val installedSizeMb: Int = 0,
     /** Qué está leyendo las capturas ahora mismo. */
     val activeEngine: AiEngine = AiEngine.NONE,
+    /** El modelo local se desactivó solo tras cerrar la app. */
+    val localDisabled: Boolean = false,
+    /** "falta de memoria" o "error del motor", para el aviso de Ajustes. */
+    val localDisabledReason: String? = null,
+    /** Veces seguidas que el modelo cerró la app. */
+    val localFailureCount: Int = 0,
 ) {
     val hasLocalModel: Boolean get() = installedModel != null
 }
@@ -48,6 +54,9 @@ interface LocalModelManager {
 
     /** Borra el modelo importado y libera el espacio. */
     suspend fun remove()
+
+    /** Vuelve a habilitar el modelo local que se desactivó solo tras un cierre. */
+    suspend fun reenableLocalModel() {}
 
     /**
      * Descarga el modelo dentro de la app desde [LocalModel.downloadUrl] y lo

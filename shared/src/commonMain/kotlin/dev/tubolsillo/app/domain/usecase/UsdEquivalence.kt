@@ -22,15 +22,37 @@ import kotlin.math.roundToLong
 class UsdEquivalence(
     private val settings: SettingsRepository,
     private val rateProvider: RateProvider,
-) {
+) : CurrencyConverter {
 
     /** Centavos de USD del monto, con la tasa del día de [epochMs]. */
-    suspend fun usdMinor(amountMinor: Long, currencyCode: String, epochMs: Long): Long? {
+    override suspend fun usdMinor(amountMinor: Long, currencyCode: String, epochMs: Long): Long? {
         val code = currencyCode.uppercase()
         val decimals = Currency.of(code).decimals
         if (code == "USD" || code == "USDT") return UsdMath.usdMinor(amountMinor, decimals, 1.0)
         val perUnit = rateFor(code, epochMs) ?: return null
         return UsdMath.usdMinor(amountMinor, decimals, perUnit)
+    }
+
+    /**
+     * Convierte [amountMinor] de una moneda a otra con la tasa del día de
+     * [epochMs]. Primero pasa por USD (centavos) y de ahí a la moneda destino:
+     * el redondeo queda en el último centavo, nunca en un monto intermedio.
+     */
+    override suspend fun convertMinor(
+        amountMinor: Long,
+        fromCurrency: String,
+        toCurrency: String,
+        epochMs: Long,
+    ): Long? {
+        val from = fromCurrency.uppercase()
+        val to = toCurrency.uppercase()
+        if (from == to) return amountMinor
+        val usdMinor = usdMinor(amountMinor, from, epochMs) ?: return null
+        if (to == "USD" || to == "USDT") return usdMinor
+        val perUnit = rateFor(to, epochMs)?.takeIf { it > 0.0 } ?: return null
+        val decimals = Currency.of(to).decimals
+        val usdMajor = usdMinor.toDouble() / 100.0
+        return (usdMajor / perUnit * Money.pow10(decimals)).roundToLong()
     }
 
     /**

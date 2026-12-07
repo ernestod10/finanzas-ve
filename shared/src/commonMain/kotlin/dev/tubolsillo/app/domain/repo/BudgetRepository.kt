@@ -1,6 +1,8 @@
 package dev.tubolsillo.app.domain.repo
 
 import dev.tubolsillo.app.core.db.dao.BudgetDao
+import dev.tubolsillo.app.core.platform.NoOpWidgetUpdater
+import dev.tubolsillo.app.core.platform.WidgetUpdater
 import dev.tubolsillo.app.core.db.dao.TransactionDao
 import dev.tubolsillo.app.core.db.entity.BudgetEntity
 import dev.tubolsillo.app.domain.model.BudgetMonthData
@@ -18,6 +20,7 @@ class BudgetRepository(
     private val rateProvider: RateProvider,
     private val budgetCalculator: BudgetCalculator,
     private val categoryRepository: CategoryRepository,
+    private val widgetUpdater: WidgetUpdater = NoOpWidgetUpdater,
 ) {
 
     fun observeMonth(month: String): Flow<BudgetMonthData> {
@@ -44,5 +47,7 @@ class BudgetRepository(
                 currency = currencyCode,
             )
         )
+        // El widget de disponible muestra el avance del presupuesto del mes.
+        runCatching { widgetUpdater.refresh() }
     }
 }

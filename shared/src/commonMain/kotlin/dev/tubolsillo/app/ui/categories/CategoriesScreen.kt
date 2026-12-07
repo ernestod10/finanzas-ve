@@ -3,6 +3,7 @@ package dev.tubolsillo.app.ui.categories
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,11 +39,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.tubolsillo.app.core.db.entity.CategoryEntity
 import dev.tubolsillo.app.ui.components.ACCOUNT_PALETTE
 import dev.tubolsillo.app.ui.components.CategoryIcons
+import dev.tubolsillo.app.ui.components.ConfirmDeleteDialog
 import dev.tubolsillo.app.ui.components.IOSScreen
+import dev.tubolsillo.app.ui.components.LocalSnackbar
 import dev.tubolsillo.app.ui.components.parseAccountColor
 import org.koin.compose.viewmodel.koinViewModel
 
@@ -55,6 +61,8 @@ fun CategoriesScreen(
     val categories by viewModel.categories.collectAsState()
     var editing by remember { mutableStateOf<CategoryEntity?>(null) }
     var creating by remember { mutableStateOf(false) }
+    var pendingDelete by remember { mutableStateOf<CategoryEntity?>(null) }
+    val snackbar = LocalSnackbar.current
 
     IOSScreen(
         title = "Categorías",
@@ -113,8 +121,8 @@ fun CategoriesScreen(
                                     modifier = Modifier.weight(1f),
                                 )
                                 IconButton(
-                                    onClick = { viewModel.delete(category.id) },
-                                    modifier = Modifier.size(32.dp),
+                                    onClick = { pendingDelete = category },
+                                    modifier = Modifier.size(48.dp),
                                 ) {
                                     Icon(
                                         Icons.Filled.Delete,
@@ -164,6 +172,19 @@ fun CategoriesScreen(
             },
         )
     }
+    pendingDelete?.let { category ->
+        ConfirmDeleteDialog(
+            title = "¿Eliminar «" + category.name + "»?",
+            message = "Los movimientos y límites dejarán de mostrarla.",
+            onConfirm = {
+                viewModel.delete(category)
+                snackbar?.show(message = "Categoría eliminada", actionLabel = "Deshacer") {
+                    viewModel.undoDelete(category.id)
+                }
+            },
+            onDismiss = { pendingDelete = null },
+        )
+    }
 }
 
 @Composable
@@ -195,11 +216,21 @@ private fun CategoryDialog(
                     ACCOUNT_PALETTE.forEach { hex ->
                         val selected = colorHex == hex
                         Surface(
-                            onClick = { colorHex = hex },
                             shape = CircleShape,
                             color = parseAccountColor(hex) ?: MaterialTheme.colorScheme.primary,
-                            border = if (selected) BorderStroke(2.dp, Color.Black.copy(alpha = 0.6f)) else null,
-                            modifier = Modifier.size(if (selected) 30.dp else 26.dp),
+                            border = if (selected) {
+                                BorderStroke(2.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                            } else {
+                                null
+                            },
+                            modifier = Modifier
+                                .size(if (selected) 30.dp else 26.dp)
+                                .selectable(
+                                    selected = selected,
+                                    role = Role.RadioButton,
+                                    onClick = { colorHex = hex },
+                                )
+                                .semantics { contentDescription = colorNameFor(hex) },
                         ) {}
                     }
                 }
@@ -257,7 +288,7 @@ private fun IconChoice(
 ) {
     Surface(
         onClick = onClick,
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+        shape = dev.tubolsillo.app.ui.theme.TubolsilloShapes.tile,
         color = if (selected) tint.copy(alpha = 0.18f) else Color.Transparent,
         border = if (selected) BorderStroke(1.5.dp, tint) else null,
         modifier = Modifier.size(40.dp),
@@ -270,4 +301,23 @@ private fun IconChoice(
             }
         }
     }
+}
+
+/** Nombres legibles de la paleta fija, para lectores de pantalla. */
+private val COLOR_NAMES = listOf(
+    "Verde bosque",
+    "Azul",
+    "Violeta",
+    "Terracota",
+    "Verde azulado",
+    "Ámbar profundo",
+    "Índigo apagado",
+    "Frambuesa",
+    "Azul acero",
+    "Oliva",
+)
+
+private fun colorNameFor(hex: String): String {
+    val index = ACCOUNT_PALETTE.indexOf(hex)
+    return COLOR_NAMES.getOrElse(index) { "Color " + hex }
 }

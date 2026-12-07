@@ -2,15 +2,22 @@ package dev.tubolsillo.app.ui.transactions
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.tubolsillo.app.core.db.dao.PersonalLoanDao
 import dev.tubolsillo.app.core.db.dao.TransactionWithTags
 import dev.tubolsillo.app.core.db.entity.AccountEntity
+import dev.tubolsillo.app.core.platform.ExportResult
+import dev.tubolsillo.app.core.time.MonthBuckets
+import dev.tubolsillo.app.data.source.csv.TransactionCsvExporter
 import dev.tubolsillo.app.domain.ai.CaptureAnalyzer
 import dev.tubolsillo.app.domain.ai.SearchFilter
 import dev.tubolsillo.app.domain.repo.AccountRepository
+import dev.tubolsillo.app.domain.repo.DeletedTransaction
 import dev.tubolsillo.app.domain.repo.TransactionRepository
+import dev.tubolsillo.app.domain.usecase.CancelCasheaPurchase
 import dev.tubolsillo.app.ui.components.currentEpochDays
 import dev.tubolsillo.app.ui.components.dayLabel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -27,6 +34,13 @@ data class DayTransactionsGroup(
     val netUsd: Double? = null,
 )
 
+/** Período del feed de Registros. */
+enum class TransactionsPeriod(val label: String) {
+    THIS_MONTH("Este mes"),
+    PREVIOUS_MONTH("Mes anterior"),
+    ALL("Todo"),
+}
+
 class TransactionsViewModel(
     private val splitsRepository: dev.tubolsillo.app.domain.repo.SplitsRepository,
     private val transactionRepository: TransactionRepository,
@@ -37,6 +51,8 @@ class TransactionsViewModel(
     private val rateProvider: dev.tubolsillo.app.domain.usecase.RateProvider,
     private val totalsCalculator: dev.tubolsillo.app.domain.usecase.TotalsCalculator,
     private val analyzer: CaptureAnalyzer,
+    private val cancelCasheaPurchase: CancelCasheaPurchase,
+    private val personalLoanDao: PersonalLoanDao,
 ) : ViewModel() {
 
     val allTransactions: StateFlow<List<TransactionWithTags>> =
@@ -79,6 +95,9 @@ class TransactionsViewModel(
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery
 
+    private val _period = MutableStateFlow(TransactionsPeriod.THIS_MONTH)
+    val period: StateFlow<TransactionsPeriod> = _period
+
     /** Filtro que produce una pregunta en lenguaje natural. */
     private val _aiFilter = MutableStateFlow<SearchFilter?>(null)
     val aiFilter: StateFlow<SearchFilter?> = _aiFilter
@@ -89,12 +108,16 @@ class TransactionsViewModel(
     private val _aiMessage = MutableStateFlow<String?>(null)
     val aiMessage: StateFlow<String?> = _aiMessage
 
+    private val _exportStatus = MutableStateFlow<String?>(null)
+    val exportStatus: StateFlow<String?> = _exportStatus
+
     /** Los tres filtros combinados en uno para no anidar combine() de seis flujos. */
     private data class Filters(
         val accountId: Long?,
         val categoryId: Long?,
         val query: String,
         val ai: SearchFilter?,
+        val period: TransactionsPeriod,
     )
 
     private val filters = combine(
@@ -102,7 +125,10 @@ class TransactionsViewModel(
         _selectedCategoryId,
         _searchQuery,
         _aiFilter,
-    ) { accountId, categoryId, query, ai -> Filters(accountId, categoryId, query, ai) }
+        _period,
+    ) { accountId, categoryId, query, ai, period ->
+        Filters(accountId, categoryId, query, ai, period)
+    }
 
     /** Feed filtrado por cuenta, categoría y búsqueda de texto. */
     val filtered: StateFlow<List<TransactionWithTags>> =
@@ -112,12 +138,26 @@ class TransactionsViewModel(
             categoryNames,
         ) { txs, f, catMap ->
             val q = f.query.trim().lowercase()
+            val periodBounds = when (f.period) {
+                TransactionsPeriod.THIS_MONTH -> MonthBuckets.bounds(MonthBuckets.monthKeyNow())
+                TransactionsPeriod.PREVIOUS_MONTH -> MonthBuckets.bounds(
+                    MonthBuckets.plusMonths(MonthBuckets.monthKeyNow(), -1)
+                )
+                TransactionsPeriod.ALL -> null
+            }
             txs.filter { item ->
                 val tx = item.transaction
                 if (f.accountId != null && tx.accountId != f.accountId) return@filter false
+                if (periodBounds != null &&
+                    (tx.occurredAt < periodBounds.first || tx.occurredAt >= periodBounds.second)
+                ) {
+                    return@filter false
+                }
                 val categoryId = f.categoryId
                 if (categoryId != null) {
-                    if (categoryId == -1L && tx.categoryId != null) return@filter false
+                    if (categoryId == -1L && tx.categoryId != null && catMap.containsKey(tx.categoryId)) {
+                        return@filter false
+                    }
                     if (categoryId != -1L && tx.categoryId != categoryId) return@filter false
                 }
                 if (q.isNotEmpty()) {
@@ -163,10 +203,17 @@ class TransactionsViewModel(
 
     fun selectAccount(accountId: Long?) {
         _selectedAccountId.value = accountId
+        _exportStatus.value = null
     }
 
     fun selectCategory(categoryId: Long?) {
         _selectedCategoryId.value = categoryId
+        _exportStatus.value = null
+    }
+
+    fun selectPeriod(period: TransactionsPeriod) {
+        _period.value = period
+        _exportStatus.value = null
     }
 
     /**
@@ -175,6 +222,7 @@ class TransactionsViewModel(
      */
     fun askAi(question: String) {
         if (question.isBlank()) return
+        _exportStatus.value = null
         viewModelScope.launch {
             _aiBusy.value = true
             val names = categories.value.map { it.name }
@@ -191,6 +239,7 @@ class TransactionsViewModel(
     fun clearAiFilter() {
         _aiFilter.value = null
         _aiMessage.value = null
+        _exportStatus.value = null
     }
 
     private fun matchesAi(
@@ -217,6 +266,35 @@ class TransactionsViewModel(
         return true
     }
 
+    private var pendingExportCount = 0
+
+    /** Exporta el CSV de la lista filtrada actual y lo entrega al picker. */
+    fun exportCsv(picker: (String) -> Unit) {
+        val rows = filtered.value
+        if (rows.isEmpty()) {
+            _exportStatus.value = "No hay movimientos para exportar."
+            return
+        }
+        val csv = TransactionCsvExporter.export(
+            transactions = rows,
+            accountNames = accountNames.value,
+            categoryNames = categoryNames.value,
+            zone = kotlinx.datetime.TimeZone.currentSystemDefault(),
+        )
+        pendingExportCount = rows.size
+        _exportStatus.value = null
+        picker(csv)
+    }
+
+    /** Solo confirma la exportación cuando el picker logró escribir el archivo. */
+    fun onExportResult(result: ExportResult) {
+        _exportStatus.value = when (result) {
+            ExportResult.Success -> "Se exportaron $pendingExportCount movimientos."
+            ExportResult.Cancelled -> null
+            is ExportResult.Error -> "No se pudo exportar: ${result.message}"
+        }
+    }
+
     /** Reparte el gasto en categorías. Se aplica al instante en presupuestos. */
     fun setSplits(txId: Long, parts: List<Pair<Long?, Long>>) {
         viewModelScope.launch { splitsRepository.setSplits(txId, parts) }
@@ -224,6 +302,7 @@ class TransactionsViewModel(
 
     fun updateSearchQuery(query: String) {
         _searchQuery.value = query
+        _exportStatus.value = null
     }
 
     fun setTransactionCategory(transactionId: Long, categoryId: Long?, learnMerchant: Boolean = true) {
@@ -248,9 +327,46 @@ class TransactionsViewModel(
         }
     }
 
+    suspend fun isPurchaseWithInstallments(transactionId: Long): Boolean =
+        cancelCasheaPurchase.isPurchase(transactionId)
+
+    /** Motivo para no editar un movimiento que pertenece a un préstamo. */
+    suspend fun loanMovementMessage(transactionId: Long): String? {
+        val linked = personalLoanDao.getLoanByTxId(transactionId) != null ||
+            personalLoanDao.getPaymentByTxId(transactionId) != null
+        return if (linked) "Edita este movimiento desde Préstamos." else null
+    }
+
     fun deleteTransaction(transactionId: Long) {
-        viewModelScope.launch {
-            transactionRepository.delete(transactionId)
+        deleteJobs[transactionId] = viewModelScope.launch {
+            val cancelled = if (cancelCasheaPurchase.isPurchase(transactionId)) {
+                cancelCasheaPurchase.cancel(transactionId)
+            } else {
+                val snapshot = transactionRepository.snapshotForDelete(transactionId)
+                if (snapshot != null) transactionRepository.delete(transactionId)
+                snapshot
+            }
+            if (cancelled == null) {
+                deleted.remove(transactionId)
+                deleteJobs.remove(transactionId)
+                return@launch
+            }
+            deleted[transactionId] = cancelled
         }
     }
+
+    /** Restaura un movimiento borrado concreto (acción "Deshacer"). */
+    fun undoDelete(transactionId: Long) {
+        val operation = deleteJobs[transactionId]
+        viewModelScope.launch {
+            operation?.join()
+            val snapshot = deleted[transactionId] ?: return@launch
+            transactionRepository.restore(snapshot)
+            deleted.remove(transactionId)
+            deleteJobs.remove(transactionId)
+        }
+    }
+
+    private val deleteJobs = mutableMapOf<Long, Job>()
+    private val deleted = mutableMapOf<Long, DeletedTransaction>()
 }

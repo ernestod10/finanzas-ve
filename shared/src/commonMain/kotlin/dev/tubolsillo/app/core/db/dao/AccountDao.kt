@@ -41,6 +41,9 @@ interface AccountDao {
     @Query("UPDATE accounts SET isActive = 0 WHERE id = :id")
     suspend fun archive(id: Long)
 
+    @Query("UPDATE accounts SET isActive = 1 WHERE id = :id")
+    suspend fun unarchive(id: Long)
+
     @Query("UPDATE accounts SET lastBalanceMinor = :minor, lastBalanceAt = :at WHERE id = :id")
     suspend fun updateLastBalance(id: Long, minor: Long, at: Long)
 

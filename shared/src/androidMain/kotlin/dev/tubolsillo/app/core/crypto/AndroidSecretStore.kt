@@ -41,6 +41,17 @@ class AndroidSecretStore(
         prefs.edit().remove(KEY_BINANCE_API).remove(KEY_BINANCE_SECRET).apply()
     }
 
+    override fun saveAutoBackupPassword(password: String) {
+        prefs.edit().putString(KEY_AUTO_BACKUP_PASSWORD, password).apply()
+    }
+
+    override fun autoBackupPassword(): String? =
+        prefs.getString(KEY_AUTO_BACKUP_PASSWORD, null)
+
+    override fun clearAutoBackupPassword() {
+        prefs.edit().remove(KEY_AUTO_BACKUP_PASSWORD).apply()
+    }
+
     override fun savePortalCredentials(institutionKey: String, user: String, password: String) {
         prefs.edit()
             .putString("portal_user_" + institutionKey, user)
@@ -86,8 +97,24 @@ class AndroidSecretStore(
             .apply()
     }
 
+    override fun saveDatabaseKey(key: ByteArray) {
+        // commit() y no apply(): la base no puede quedar cifrada si la clave
+        // todavía no llegó al disco. Si falla, el llamador aborta el cifrado.
+        val ok = prefs.edit()
+            .putString(KEY_DATABASE, android.util.Base64.encodeToString(key, android.util.Base64.NO_WRAP))
+            .commit()
+        check(ok) { "No se pudo guardar la clave de la base" }
+    }
+
+    override fun databaseKey(): ByteArray? {
+        val encoded = prefs.getString(KEY_DATABASE, null) ?: return null
+        return android.util.Base64.decode(encoded, android.util.Base64.NO_WRAP)
+    }
+
     private companion object {
         const val KEY_BINANCE_API = "binance_api_key"
         const val KEY_BINANCE_SECRET = "binance_api_secret"
+        const val KEY_AUTO_BACKUP_PASSWORD = "auto_backup_password"
+        const val KEY_DATABASE = "database_key"
     }
 }

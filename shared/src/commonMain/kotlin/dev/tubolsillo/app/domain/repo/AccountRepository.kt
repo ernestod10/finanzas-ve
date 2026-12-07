@@ -132,18 +132,20 @@ class AccountRepository(
             ?: cards.firstOrNull { cleanMask == null && it.currency.equals(currencyCode, true) }
             ?: cards.singleOrNull()
         if (existing != null) {
-            // La cuenta que creó la app se llamaba "BNC TDC"; si el banco publica
-            // el nombre real de la tarjeta, se usa ese. Un nombre que puso el
-            // usuario no se toca.
-            val autoName = institution.displayName + " TDC"
-            if (existing.name == autoName && !cardName.isNullOrBlank() && cardName != autoName) {
+            // La cuenta que creó la app se llamaba "BNC TDC" (legado); ahora se
+            // llama "BNC Tarjeta". Si el banco publica el nombre real de la
+            // tarjeta, se usa ese. Un nombre que puso el usuario no se toca.
+            val autoName = institution.displayName + " Tarjeta"
+            val legacyName = institution.displayName + " TDC"
+            val isAutoName = existing.name == autoName || existing.name == legacyName
+            if (isAutoName && !cardName.isNullOrBlank() && existing.name != cardName) {
                 accountDao.updateName(existing.id, cardName)
                 return accountDao.getById(existing.id) ?: existing
             }
             return existing
         }
 
-        val name = cardName?.takeIf { it.isNotBlank() } ?: (institution.displayName + " TDC")
+        val name = cardName?.takeIf { it.isNotBlank() } ?: (institution.displayName + " Tarjeta")
         val id = create(
             institution = institution,
             name = name,
@@ -186,6 +188,9 @@ class AccountRepository(
         accountDao.updateName(accountId, name.trim())
 
     suspend fun archive(accountId: Long) = accountDao.archive(accountId)
+
+    /** Devuelve una cuenta archivada a Inicio sin tocar sus movimientos. */
+    suspend fun unarchive(accountId: Long) = accountDao.unarchive(accountId)
 
     /**
      * Resuelve la cuenta para una captura: activa de la institución en la
@@ -240,7 +245,7 @@ class AccountRepository(
         // Sin cuenta del tipo correspondiente (ej. sólo había TDC y llegan movimientos de cuenta): se crea.
         val id = create(
             institution = institution,
-            name = institution.displayName + if (preferredKind == AccountKind.CREDIT_CARD) " TDC" else "",
+            name = institution.displayName + if (preferredKind == AccountKind.CREDIT_CARD) " Tarjeta" else "",
             kind = preferredKind,
             currencyCode = parsed.currency,
             initialBalanceMinor = null,

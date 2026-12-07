@@ -21,6 +21,19 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions WHERE accountId = :accountId ORDER BY occurredAt DESC")
     fun observeByAccount(accountId: Long): Flow<List<TransactionEntity>>
 
+    /** Egresos sin par de la ventana reciente: candidatos a pago de una cuota. */
+    @Query(
+        "SELECT * FROM transactions WHERE occurredAt >= :from AND amountMinor < 0 " +
+            "AND transferPairId IS NULL ORDER BY occurredAt DESC"
+    )
+    fun observeExpensesSince(from: Long): Flow<List<TransactionEntity>>
+
+    @Query(
+        "SELECT * FROM transactions WHERE occurredAt >= :from AND amountMinor < 0 " +
+            "AND transferPairId IS NULL ORDER BY occurredAt DESC"
+    )
+    suspend fun getExpensesSince(from: Long): List<TransactionEntity>
+
     @Query("SELECT * FROM transactions WHERE id = :id")
     fun observeById(id: Long): Flow<TransactionEntity?>
 
@@ -45,6 +58,10 @@ interface TransactionDao {
     @Transaction
     @Query("SELECT * FROM transactions WHERE id = :id")
     fun observeWithTagsById(id: Long): Flow<TransactionWithTags?>
+
+    @Transaction
+    @Query("SELECT * FROM transactions WHERE id = :id")
+    suspend fun getWithTagsById(id: Long): TransactionWithTags?
 
     @Transaction
     @Query("SELECT * FROM transactions WHERE accountId = :accountId ORDER BY occurredAt DESC")

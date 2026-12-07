@@ -196,6 +196,11 @@ class PlanViewModel(
         }
     }
 
+    /** Deshace el borrado de una línea del plan. */
+    fun restoreItem(itemId: Long) {
+        viewModelScope.launch { planRepository.restoreItem(itemId) }
+    }
+
     fun setStatus(itemId: Long, status: PlanStatus) {
         viewModelScope.launch { planRepository.setStatus(itemId, _month.value, status) }
     }

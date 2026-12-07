@@ -3,40 +3,34 @@ package dev.tubolsillo.app.ui.theme
 import androidx.compose.ui.graphics.Color
 
 /**
- * Colores semánticos, nombrados por ROL y no por apariencia (regla de
- * `color.md › System colors` de las HIG): fondo agrupado, superficie, tinta,
- * tinta secundaria, separador y acento. Los componentes nunca eligen un color
- * por cómo se ve, sino por lo que significa.
+ * Colores semánticos, nombrados por ROL y no por apariencia: lienzo, tarjeta,
+ * relleno, tinta, tinta secundaria, borde y señales (DESIGN.md §2). Los
+ * componentes nunca eligen un color por cómo se ve, sino por lo que significa.
  *
- * Base neutra de iOS con el verde de TuBolsillo como acento de marca: el verde
- * manda en acciones, cifras y estados, nunca en el ambiente.
- *
- * Nota de accesibilidad: el secondaryLabel real de iOS (rgba(60,60,67,.6))
- * queda en ~3.5:1 y no pasa WCAG AA. Aquí se usa un gris equivalente más
- * oscuro (#5A5A5E, 6.15:1 sobre el fondo agrupado) para cumplir el mínimo de
- * 4.5:1 sin perder la jerarquía.
+ * El jade es el acento de marca: manda en acciones, cifras y estados, nunca en
+ * el ambiente. El usuario puede elegir otro acento en Menú → Apariencia.
  */
 
 // ---------- Claro ----------
-val GroupedBackgroundLight = Color(0xFFF2F2F7)   // fondo agrupado (lienzo)
-val SurfaceLight = Color(0xFFFFFFFF)             // filas y tarjetas
-val FillLight = Color(0xFFE5E5EA)                // relleno terciario (chips, campos)
+val GroupedBackgroundLight = Color(0xFFF5F8F8)   // lienzo
+val SurfaceLight = Color(0xFFFFFFFF)             // tarjeta
+val FillLight = Color(0xFFF2F5F4)                // relleno (teselas, campos)
 
-val LabelLight = Color(0xFF000000)               // tinta primaria
-val SecondaryLabelLight = Color(0xFF5A5A5E)      // tinta secundaria (6.15:1)
-val TertiaryLabelLight = Color(0xFF8A8A8E)       // tinta terciaria (decorativa)
-val SeparatorLight = Color(0xFFC6C6C8)           // separador (hairline)
-val OpaqueSeparatorLight = Color(0xFFC6C6C8)
+val LabelLight = Color(0xFF050505)               // tinta
+val SecondaryLabelLight = Color(0xFF6A707D)      // tinta secundaria
+val TertiaryLabelLight = Color(0xFF8A9099)       // tinta terciaria (decorativa)
+val SeparatorLight = Color(0xFFDDE2E1)           // separador (hairline)
+val OpaqueSeparatorLight = Color(0xFFDDE2E1)
 
-// ---------- Oscuro (negro pleno, como el agrupado de iOS) ----------
-val GroupedBackgroundDark = Color(0xFF000000)
-val SurfaceDark = Color(0xFF1C1C1E)
-val FillDark = Color(0xFF2C2C2E)
+// ---------- Oscuro ----------
+val GroupedBackgroundDark = Color(0xFF0A0C0B)
+val SurfaceDark = Color(0xFF141917)
+val FillDark = Color(0xFF1C2421)
 
-val LabelDark = Color(0xFFFFFFFF)
-val SecondaryLabelDark = Color(0xFFA0A0A5)       // 6.54:1 sobre superficie
-val TertiaryLabelDark = Color(0xFF8A8A93)
-val SeparatorDark = Color(0xFF38383A)
+val LabelDark = Color(0xFFF7F9F8)
+val SecondaryLabelDark = Color(0xFFA8B0AC)
+val TertiaryLabelDark = Color(0xFF8E9691)
+val SeparatorDark = Color(0xFF2A3330)
 
 // ---------- Superficies del rediseño ----------
 // El lienzo es un gris frío muy claro y las tarjetas van en blanco puro, como
@@ -53,9 +47,9 @@ val CardBorderDark = Color(0x12FFFFFF)           // blanco al 7%
 
 // ---------- Señales de resultado ----------
 // Distintos del acento a propósito: "positivo" no debe leerse como "marca".
-// #187A37 ≈ 5.4:1 sobre blanco · #3DDC84 ≈ 9.9:1 sobre #141917.
-val PositiveLight = Color(0xFF187A37)
-val PositiveDark = Color(0xFF3DDC84)
+// #0E7A54 ≈ 5.3:1 sobre blanco · #5FD6A6 ≈ 10.9:1 sobre #0C0F0B.
+val PositiveLight = Color(0xFF0E7A54)
+val PositiveDark = Color(0xFF5FD6A6)
 val NegativeLight = Color(0xFFC0392B)
 val NegativeDark = Color(0xFFFF8A7A)
 
@@ -67,13 +61,40 @@ val BrandGreenInk = Color(0xFF0F2A05)            // tinta sobre el contenedor
 val BrandGreenDeep = Color(0xFF23421A)           // contenedor oscuro
 
 // ---------- Señales ----------
-val RedLight = Color(0xFFB03A2E)                 // error / deuda (6.02:1)
-val RedDark = Color(0xFFFF9E90)                  // 8.54:1 sobre superficie
+val RedLight = Color(0xFFC0392B)                 // error / deuda (señal negativa)
+val RedDark = Color(0xFFFF8A7A)
 val RedFillLight = Color(0xFFF7DEDB)
 val RedFillDark = Color(0xFF3A1A16)
+val OnErrorContainerLight = Color(0xFF5E1B16)
+val OnErrorContainerDark = Color(0xFFFFDAD4)
 
 val AmberLight = Color(0xFF8A6A1F)               // aviso (5.05:1)
 val AmberDark = Color(0xFFE0C070)
+
+// ---------- Gráficas ----------
+// Paleta categórica compartida por la dona y el asistente. Los tonos claros
+// están calibrados sobre blanco y los oscuros sobre #0A0C0B.
+val ChartPaletteLight = listOf(
+    Color(0xFFED494A),
+    Color(0xFF3D81F6),
+    Color(0xFF28C45F),
+    Color(0xFF7B3DEC),
+    Color(0xFFF59F19),
+    Color(0xFF16A599),
+    Color(0xFF9A9DA1),
+    Color(0xFFC2410C),
+)
+
+val ChartPaletteDark = listOf(
+    Color(0xFFFF7B7C),
+    Color(0xFF79AAFF),
+    Color(0xFF5DD98A),
+    Color(0xFFB08CFF),
+    Color(0xFFFFC15C),
+    Color(0xFF4BD3C7),
+    Color(0xFFB8BCC0),
+    Color(0xFFFF8A5C),
+)
 
 /**
  * Paletas de acento seleccionables por el usuario en Ajustes -> Apariencia.
@@ -177,6 +198,10 @@ enum class AppAccent(
     );
 
     companion object {
+        /** Acento predeterminado de la app (DESIGN.md §2). */
+        val DEFAULT = JADE
+        const val DEFAULT_KEY = "JADE"
+
         fun fromKey(key: String?): AppAccent =
             entries.firstOrNull { it.key.equals(key, ignoreCase = true) } ?: JADE
     }

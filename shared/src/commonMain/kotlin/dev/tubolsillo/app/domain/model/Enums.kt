@@ -8,6 +8,7 @@ enum class TransactionCategory(val key: String, val displayName: String) {
     PM_RECEIVED("PM_RECEIVED", "Pago móvil recibido"),
     FEE("FEE", "Comisión"),
     CASH("CASH", "Efectivo"),
+    LOAN("LOAN", "Préstamo"),
     OTHER("OTHER", "Otro");
 
     companion object {
@@ -18,8 +19,8 @@ enum class TransactionCategory(val key: String, val displayName: String) {
 
 /** Fuente de la que llegó una transacción. */
 enum class SourceType(val key: String, val displayName: String) {
-    SMS("SMS", "SMS"),
-    NOTIFICATION("NOTIFICATION", "Push"),
+    SMS("SMS", "SMS (antiguo)"),
+    NOTIFICATION("NOTIFICATION", "Notificación"),
     BINANCE("BINANCE", "Binance"),
     EMAIL("EMAIL", "Correo"),
     CSV("CSV", "CSV"),

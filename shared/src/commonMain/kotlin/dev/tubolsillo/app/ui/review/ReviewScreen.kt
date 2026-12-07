@@ -1,5 +1,8 @@
 package dev.tubolsillo.app.ui.review
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -7,11 +10,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -19,11 +23,19 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.tubolsillo.app.core.db.entity.CaptureEventEntity
@@ -34,17 +46,21 @@ import dev.tubolsillo.app.domain.model.Institution
 import dev.tubolsillo.app.domain.model.ParseStatus
 import dev.tubolsillo.app.domain.model.SourceType
 import dev.tubolsillo.app.ui.components.CardHeader
+import dev.tubolsillo.app.ui.components.ConfirmDeleteDialog
 import dev.tubolsillo.app.ui.components.GroupFooter
 import dev.tubolsillo.app.ui.components.IOSScreen
+import dev.tubolsillo.app.ui.components.LocalSnackbar
 import dev.tubolsillo.app.ui.components.SectionHeader
 import dev.tubolsillo.app.ui.components.TubolsilloCard
 import dev.tubolsillo.app.ui.components.dayLabel
 import dev.tubolsillo.app.ui.components.formatTime
+import dev.tubolsillo.app.ui.theme.TNUM
 import dev.tubolsillo.app.ui.theme.TubolsilloColors
+import dev.tubolsillo.app.ui.theme.TubolsilloShapes
 import org.koin.compose.viewmodel.koinViewModel
 
 /**
- * Cola de revisión de capturas que el parser no pudo leer.
+ * Cola de revisión de capturas que el lector no pudo leer.
  *
  * Gemini Nano (si el dispositivo lo soporta) actúa como segundo lector: propone
  * monto, moneda, comercio y últimos 4. Nunca escribe solo; el usuario confirma
@@ -65,6 +81,42 @@ fun ReviewScreen(
     val batch by viewModel.batch.collectAsState()
     val categories by viewModel.categories.collectAsState()
     val message by viewModel.message.collectAsState()
+
+    var selectedIds by remember { mutableStateOf(setOf<Long>()) }
+    var confirmBulk by remember { mutableStateOf(false) }
+    val snackbar = LocalSnackbar.current
+
+    LaunchedEffect(events) {
+        val visible = events.map { it.id }.toSet()
+        if (selectedIds.any { it !in visible }) selectedIds = selectedIds intersect visible
+    }
+
+    fun dismissOne(event: CaptureEventEntity) {
+        viewModel.dismiss(listOf(event))
+        selectedIds = selectedIds - event.id
+        snackbar?.show(message = "Captura descartada", actionLabel = "Deshacer") {
+            viewModel.undoDismiss(listOf(event.id))
+        }
+    }
+
+    fun dismissSelected() {
+        val targets = events.filter { it.id in selectedIds }
+        if (targets.isEmpty()) return
+        val ids = targets.map { it.id }
+        viewModel.dismiss(targets)
+        selectedIds = emptySet()
+        snackbar?.show(message = "Capturas descartadas", actionLabel = "Deshacer") {
+            viewModel.undoDismiss(ids)
+        }
+    }
+
+    fun toggleSelection(event: CaptureEventEntity) {
+        selectedIds = if (event.id in selectedIds) {
+            selectedIds - event.id
+        } else {
+            selectedIds + event.id
+        }
+    }
 
     IOSScreen(title = "Por revisar", onBack = onBack) {
         item(key = "analyzer") {
@@ -87,6 +139,30 @@ fun ReviewScreen(
             }
         }
 
+        if (selectedIds.isNotEmpty()) {
+            item(key = "selection") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = selectedIds.size.toString() + " seleccionada(s)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { selectedIds = emptySet() }) { Text("Cancelar") }
+                    TextButton(
+                        onClick = {
+                            if (selectedIds.size > 5) confirmBulk = true else dismissSelected()
+                        },
+                    ) { Text("Descartar seleccionadas", color = MaterialTheme.colorScheme.error) }
+                }
+            }
+        }
+
         if (events.isEmpty()) {
             item(key = "empty") { EmptyReviewState() }
         } else {
@@ -102,9 +178,12 @@ fun ReviewScreen(
                     reading = analyses[event.id],
                     analyzing = event.id in busy,
                     availability = availability,
+                    selectionMode = selectedIds.isNotEmpty(),
+                    selected = event.id in selectedIds,
+                    onToggleSelection = { toggleSelection(event) },
                     onAnalyze = { viewModel.analyze(event) },
                     onUse = { reading -> onUseReading(draftFrom(event, reading, categories)) },
-                    onDismiss = { viewModel.dismiss(event) },
+                    onDismiss = { dismissOne(event) },
                 )
             }
             item(key = "footer") {
@@ -113,6 +192,19 @@ fun ReviewScreen(
                 )
             }
         }
+    }
+
+    if (confirmBulk) {
+        ConfirmDeleteDialog(
+            title = "¿Descartar " + selectedIds.size + " capturas?",
+            message = "Se quitarán de la cola. Puedes deshacerlo desde el aviso.",
+            confirmLabel = "Descartar",
+            onConfirm = {
+                confirmBulk = false
+                dismissSelected()
+            },
+            onDismiss = { confirmBulk = false },
+        )
     }
 
     message?.let { text ->
@@ -152,7 +244,7 @@ private fun AnalyzerStatusCard(
             )
 
             AnalyzerAvailability.AVAILABLE -> Text(
-                text = "Listo. Puede leer las capturas que el parser no entendió.",
+                text = "Listo. Puede leer las capturas que el lector no entendió.",
                 style = MaterialTheme.typography.bodySmall,
                 color = TubolsilloColors.positive,
             )
@@ -250,25 +342,54 @@ private fun EmptyReviewState() {
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "Cuando un SMS o un push llegue en un formato que el parser no reconozca, " +
-                "aparece acá para que lo revises.",
+            text = "Cuando una notificación del banco llegue en un formato que el lector no reconozca, " +
+                "aparece aquí para que la revises.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ReviewCard(
     event: CaptureEventEntity,
     reading: CaptureReading?,
     analyzing: Boolean,
     availability: AnalyzerAvailability,
+    selectionMode: Boolean,
+    selected: Boolean,
+    onToggleSelection: () -> Unit,
     onAnalyze: () -> Unit,
     onUse: (CaptureReading) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    TubolsilloCard(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+    val interaction = if (selectionMode) {
+        Modifier.combinedClickable(
+            onClick = onToggleSelection,
+            onLongClick = onToggleSelection,
+        )
+    } else {
+        // Sin modo selección la tarjeta no es clickeable; el toque largo y la
+        // acción de accesibilidad permiten entrar en selección.
+        Modifier
+            .pointerInput(event.id) {
+                detectTapGestures(onLongPress = { onToggleSelection() })
+            }
+            .semantics {
+                customActions = listOf(
+                    CustomAccessibilityAction("Seleccionar") {
+                        onToggleSelection()
+                        true
+                    },
+                )
+            }
+    }
+    TubolsilloCard(
+        modifier = Modifier
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .then(interaction),
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -293,10 +414,14 @@ private fun ReviewCard(
                     MaterialTheme.colorScheme.tertiary
                 },
             )
+            if (selectionMode) {
+                Spacer(Modifier.width(4.dp))
+                Checkbox(checked = selected, onCheckedChange = { onToggleSelection() })
+            }
         }
         Spacer(Modifier.height(10.dp))
         Surface(
-            shape = RoundedCornerShape(10.dp),
+            shape = TubolsilloShapes.tile,
             color = TubolsilloColors.tileFill,
         ) {
             Text(
@@ -312,7 +437,7 @@ private fun ReviewCard(
             Spacer(Modifier.height(10.dp))
             if (reading.isNoise) {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = TubolsilloShapes.tile,
                     color = MaterialTheme.colorScheme.surfaceVariant,
                 ) {
                     Text(
@@ -326,46 +451,48 @@ private fun ReviewCard(
                 ReadingBlock(reading)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Revisá los datos: el modelo puede equivocarse. Nada se guarda sin que confirmes.",
+                    text = "Revisa los datos: el modelo puede equivocarse. Nada se guarda sin que confirmes.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
 
-        Spacer(Modifier.height(4.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            when (availability) {
-                AnalyzerAvailability.AVAILABLE -> TextButton(
-                    onClick = onAnalyze,
-                    enabled = !analyzing,
-                ) {
-                    Text(if (analyzing) "Leyendo…" else if (reading == null) "Analizar con Nano" else "Volver a leer")
+        if (!selectionMode) {
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                when (availability) {
+                    AnalyzerAvailability.AVAILABLE -> TextButton(
+                        onClick = onAnalyze,
+                        enabled = !analyzing,
+                    ) {
+                        Text(if (analyzing) "Leyendo…" else if (reading == null) "Analizar con Nano" else "Volver a leer")
+                    }
+
+                    AnalyzerAvailability.DOWNLOADABLE -> Text(
+                        text = "Descarga el modelo arriba",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+
+                    else -> Text(
+                        text = "Sin modelo: carga los datos a mano",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
                 }
-
-                AnalyzerAvailability.DOWNLOADABLE -> Text(
-                    text = "Descargá el modelo arriba",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-
-                else -> Text(
-                    text = "Sin modelo: cargá los datos a mano",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            if (reading != null && !reading.isNoise) {
-                TextButton(onClick = { onUse(reading) }) { Text("Usar datos") }
-            }
-            TextButton(onClick = onDismiss) {
-                Text("Descartar", color = MaterialTheme.colorScheme.error)
+                if (reading != null && !reading.isNoise) {
+                    TextButton(onClick = { onUse(reading) }) { Text("Usar datos") }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Descartar", color = MaterialTheme.colorScheme.error)
+                }
             }
         }
     }
@@ -374,7 +501,7 @@ private fun ReviewCard(
 @Composable
 private fun ReadingBlock(reading: CaptureReading) {
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = TubolsilloShapes.tile,
         color = MaterialTheme.colorScheme.primaryContainer,
     ) {
         Column(
@@ -394,7 +521,7 @@ private fun ReadingBlock(reading: CaptureReading) {
                             dev.tubolsillo.app.core.money.Currency.of(reading.currency ?: "VES"),
                         )
                     ),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = TNUM),
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
             }

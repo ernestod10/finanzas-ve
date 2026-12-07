@@ -14,8 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -35,8 +33,10 @@ import dev.tubolsillo.app.ui.components.GroupHeader
 import dev.tubolsillo.app.ui.components.GroupSeparator
 import dev.tubolsillo.app.ui.components.GroupedGroup
 import dev.tubolsillo.app.ui.components.IOSScreen
+import dev.tubolsillo.app.ui.components.PrimaryButton
 import dev.tubolsillo.app.ui.components.formatDate
 import dev.tubolsillo.app.ui.components.initialsFor
+import dev.tubolsillo.app.ui.theme.TubolsilloShapes
 import org.koin.compose.viewmodel.koinViewModel
 
 /**
@@ -139,7 +139,7 @@ private fun BankPortalRow(
             verticalArrangement = Arrangement.spacedBy(4.dp),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            Button(
+            PrimaryButton(
                 onClick = if (state.status == LinkStatus.UNLINKED) onLink else onSync,
                 enabled = !anyBusy,
             ) {
@@ -186,7 +186,7 @@ private fun MessageCard(message: PortalMessage, onDismiss: () -> Unit) {
     val isError = message is PortalMessage.Error
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
+        shape = TubolsilloShapes.tile,
         color = if (isError) MaterialTheme.colorScheme.errorContainer
         else MaterialTheme.colorScheme.primaryContainer,
     ) {
@@ -203,7 +203,7 @@ private fun MessageCard(message: PortalMessage, onDismiss: () -> Unit) {
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.weight(1f),
             )
-            TextButton(onClick = onDismiss) { Text("OK") }
+            TextButton(onClick = onDismiss) { Text("Aceptar") }
         }
     }
 }

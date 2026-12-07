@@ -64,9 +64,14 @@ kotlin {
             implementation(libs.kotlinx.coroutines.android)
             implementation(libs.ktor.client.okhttp)
             implementation(libs.security.crypto)
+            // Cifrado de la base (SQLCipher) y API androidx.sqlite compatible
+            // con la que declara sqlcipher-android.
+            implementation(libs.sqlcipher.android)
+            implementation(libs.sqlite.core)
             implementation(libs.androidx.core.ktx)
             implementation(libs.koin.android)
             implementation(libs.androidx.activity.compose)
+            implementation(libs.androidx.documentfile)
             // OCR de facturas, 100% en el teléfono (modelo incluido en el APK).
             implementation(libs.mlkit.text.recognition)
         }
@@ -83,8 +88,9 @@ kotlin {
             // Los unit tests corren en la JVM: el driver "bundled" del target
             // Android trae .so de Android, así que se pide explícitamente el
             // artefacto JVM para poder abrir SQLite en memoria y probar las
-            // migraciones sin emulador.
-            implementation("androidx.sqlite:sqlite-bundled-jvm:2.5.1")
+            // migraciones sin emulador. La versión acompaña a la que resuelve
+            // Room (2.6.x), que ya implementa SQLiteConnection.inTransaction.
+            implementation("androidx.sqlite:sqlite-bundled-jvm:2.6.1")
         }
     }
 }
@@ -111,5 +117,12 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    testOptions {
+        // Los tests de Room abren SQLite en memoria con BundledSQLiteDriver y
+        // un ContextWrapper vacío: el driver no toca el Context, pero el jar
+        // "mockable" de Android devuelve valores por defecto en vez de lanzar.
+        unitTests.isReturnDefaultValues = true
     }
 }

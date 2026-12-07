@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /**
- * Cola de revisión: capturas que el parser de reglas no pudo leer
+ * Cola de revisión: capturas que el lector de reglas no pudo leer
  * (UNMATCHED/FAILED). El modelo on-device, si está disponible, propone una
  * segunda lectura; el usuario decide qué hacer con ella.
  */
@@ -108,15 +108,41 @@ class ReviewViewModel(
             _downloadProgress.value = null
             refreshStatus()
             if (!ok) {
-                _message.value = "No se pudo descargar el modelo. Revisá AICore en Play Store."
+                _message.value = "No se pudo descargar el modelo. Revisa AICore en Play Store."
             }
         }
     }
 
-    /** Saca la captura de la cola sin crear movimiento. */
-    fun dismiss(event: CaptureEventEntity) {
+    /** Estado previo de cada captura descartada, para poder deshacer. */
+    private val dismissed = mutableMapOf<Long, String>()
+
+    /** Descarte en curso: "Deshacer" espera a que termine de escribir. */
+    private var dismissJob: kotlinx.coroutines.Job? = null
+
+    /** Saca las capturas de la cola sin crear movimiento. */
+    fun dismiss(events: List<CaptureEventEntity>) {
+        if (events.isEmpty()) return
+        // El estado previo se guarda antes de lanzar: si el usuario toca
+        // "Deshacer" de inmediato, ya está disponible.
+        events.forEach { event -> dismissed[event.id] = event.parseStatus }
+        dismissJob = viewModelScope.launch {
+            events.forEach { event ->
+                captureEventDao.setStatus(event.id, ParseStatus.IGNORED.key)
+            }
+        }
+    }
+
+    fun dismiss(event: CaptureEventEntity) = dismiss(listOf(event))
+
+    /** Devuelve las capturas descartadas al estado anterior ("Deshacer"). */
+    fun undoDismiss(ids: List<Long>) {
+        if (ids.isEmpty()) return
         viewModelScope.launch {
-            captureEventDao.setStatus(event.id, ParseStatus.IGNORED.key)
+            dismissJob?.join()
+            ids.forEach { id ->
+                val previous = dismissed.remove(id) ?: return@forEach
+                captureEventDao.setStatus(id, previous)
+            }
         }
     }
 

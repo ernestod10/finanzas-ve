@@ -1,6 +1,7 @@
 package dev.tubolsillo.app.core.time
 
 import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.Instant
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
@@ -45,6 +46,17 @@ object MonthBuckets {
         val moved = LocalDate(year, monthNumber, 1).plus(delta, DateTimeUnit.MONTH)
         return moved.year.toString() + "-" + moved.monthNumber.toString().padStart(2, '0')
     }
+
+    /**
+     * Fecha local a [months] meses de [epochMs], al inicio del día. Aritmética
+     * de calendario (no "30 días por mes"): el 31 de enero + 1 mes cae el 28/29
+     * de febrero.
+     */
+    fun dateInMonths(epochMs: Long, months: Int, zone: TimeZone = defaultZone): Long =
+        Instant.fromEpochMilliseconds(epochMs).toLocalDateTime(zone).date
+            .plus(DatePeriod(months = months))
+            .atStartOfDayIn(zone)
+            .toEpochMilliseconds()
 
     /**
      * Epoch ms local → medianoche UTC de esa misma fecha, que es lo que espera

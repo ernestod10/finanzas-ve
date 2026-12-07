@@ -31,6 +31,13 @@ class CsvImporterTest {
     }
 
     @Test
+    fun `fecha con dos digitos de año`() {
+        val parsed = CsvImporter.parseDate("15/08/26", "dd/MM/yyyy", zone)
+        val expected = kotlinx.datetime.LocalDate(2026, 8, 15).atStartOfDayIn(zone).toEpochMilliseconds()
+        assertEquals(expected, parsed)
+    }
+
+    @Test
     fun `epoch millis y segundos`() {
         assertEquals(1_600_000_000_000L, CsvImporter.parseDate("1600000000000", null, zone))
         assertEquals(1_600_000_000_000L, CsvImporter.parseDate("1600000000", null, zone))

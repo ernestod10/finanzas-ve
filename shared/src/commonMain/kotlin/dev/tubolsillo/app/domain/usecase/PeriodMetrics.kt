@@ -32,6 +32,7 @@ class PeriodMetricsCalculator(
         for (tx in transactions) {
             if (tx.amountMinor == 0L) continue
             if (TransactionCategory.fromKey(tx.category) == TransactionCategory.TRANSFER) continue
+            if (TransactionCategory.fromKey(tx.category) == TransactionCategory.LOAN) continue
             val usd = kotlin.math.abs(usdOf(tx, rates))
             if (tx.amountMinor > 0) income += usd else expense += usd
             count++

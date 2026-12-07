@@ -30,6 +30,8 @@ import androidx.compose.ui.unit.dp
 import dev.tubolsillo.app.core.db.entity.CategoryEntity
 import dev.tubolsillo.app.core.db.entity.TransactionSplitEntity
 import dev.tubolsillo.app.core.money.AmountNormalizer
+import dev.tubolsillo.app.core.money.Currency
+import dev.tubolsillo.app.core.money.MinorText
 import dev.tubolsillo.app.core.money.MoneyFormatter
 import kotlin.math.abs
 
@@ -54,23 +56,19 @@ fun SplitEditorDialog(
     onSave: (List<Pair<Long?, Long>>) -> Unit,
 ) {
     val total = abs(totalMinor)
-    fun textOf(minor: Long): String {
-        val whole = minor / 100
-        val cents = (minor % 100).toString().padStart(2, '0')
-        return "$whole,$cents"
-    }
+    val currencyInfo = Currency.of(currency)
 
     var rows by remember {
         mutableStateOf(
             if (existing.isNotEmpty()) {
-                existing.map { SplitRow(it.categoryId, textOf(it.amountMinor)) }
+                existing.map { SplitRow(it.categoryId, MinorText.of(it.amountMinor, currencyInfo)) }
             } else {
-                listOf(SplitRow(null, textOf(total)), SplitRow(null, ""))
+                listOf(SplitRow(null, MinorText.of(total, currencyInfo)), SplitRow(null, ""))
             }
         )
     }
 
-    val parsed = rows.map { row -> AmountNormalizer.parseMinor(row.amountText, currency) ?: 0L }
+    val parsed = rows.map { row -> AmountNormalizer.parseMinor(row.amountText, currencyInfo) ?: 0L }
     val sum = parsed.sum()
     val remainder = total - sum
     val valid = rows.size >= 2 && remainder == 0L && parsed.all { it > 0 }
@@ -140,7 +138,7 @@ fun SplitEditorDialog(
                     TextButton(
                         onClick = {
                             val left = remainder.coerceAtLeast(0L)
-                            rows = rows + SplitRow(null, if (left > 0) textOf(left) else "")
+                            rows = rows + SplitRow(null, if (left > 0) MinorText.of(left, currencyInfo) else "")
                         },
                     ) { Text("Agregar parte") }
                     TextButton(
@@ -149,7 +147,7 @@ fun SplitEditorDialog(
                             val each = total / rows.size
                             rows = rows.mapIndexed { i, r ->
                                 val amount = if (i == rows.lastIndex) total - each * (rows.size - 1) else each
-                                r.copy(amountText = textOf(amount))
+                                r.copy(amountText = MinorText.of(amount, currencyInfo))
                             }
                         },
                     ) { Text("Partes iguales") }
@@ -180,7 +178,7 @@ private fun CategoryPicker(
     androidx.compose.material3.Surface(
         onClick = { expanded = true },
         modifier = modifier,
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+        shape = dev.tubolsillo.app.ui.theme.TubolsilloShapes.field,
         color = dev.tubolsillo.app.ui.theme.TubolsilloColors.tileFill,
     ) {
         androidx.compose.foundation.layout.Box {

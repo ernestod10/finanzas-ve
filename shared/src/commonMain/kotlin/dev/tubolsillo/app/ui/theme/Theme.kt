@@ -8,12 +8,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
 /**
- * Mapeo de los colores semánticos al ColorScheme de Material 3.
+ * Mapeo de los roles de DESIGN.md §2 al ColorScheme de Material 3.
  *
  * La app usa los nombres de Material porque Compose los expone así, pero los
- * valores siguen el modelo de iOS: fondo agrupado (background), superficie de
- * fila (surface), tinta (onSurface), tinta secundaria (onSurfaceVariant) y
- * separador (outline). El acento de marca vive en primary y nunca en el fondo.
+ * valores siguen los roles del sistema de diseño: lienzo (background),
+ * tarjeta (surface), relleno (surfaceVariant), tinta (onSurface), tinta
+ * secundaria (onSurfaceVariant), separadores (outline/outlineVariant) y señal
+ * negativa (error). El borde de tarjeta vive aparte en
+ * [TubolsilloExtraColors.cardBorder]. El acento configurable vive en primary y
+ * nunca en el fondo.
  */
 private fun buildLightColors(accent: AppAccent) = lightColorScheme(
     primary = accent.primaryLight,
@@ -30,7 +33,7 @@ private fun buildLightColors(accent: AppAccent) = lightColorScheme(
     error = RedLight,
     onError = Color.White,
     errorContainer = RedFillLight,
-    onErrorContainer = Color(0xFF5E1B16),
+    onErrorContainer = OnErrorContainerLight,
 
     background = CanvasLight,
     onBackground = LabelLight,
@@ -66,7 +69,7 @@ private fun buildDarkColors(accent: AppAccent) = darkColorScheme(
     error = RedDark,
     onError = Color(0xFF3A1A16),
     errorContainer = RedFillDark,
-    onErrorContainer = Color(0xFFFFDAD4),
+    onErrorContainer = OnErrorContainerDark,
 
     background = CanvasDark,
     onBackground = LabelDark,
@@ -105,6 +108,8 @@ data class TubolsilloExtraColors(
     /** Señales de resultado: delta de ingresos/gastos, tendencias. */
     val positive: Color = PositiveLight,
     val negative: Color = NegativeLight,
+    /** Paleta categórica de gráficas, con variante legible en claro y oscuro. */
+    val chart: List<Color> = ChartPaletteLight,
 )
 
 private val LocalTubolsilloColors = androidx.compose.runtime.staticCompositionLocalOf {
@@ -118,7 +123,7 @@ private val LocalTubolsilloColors = androidx.compose.runtime.staticCompositionLo
 @Composable
 fun TubolsilloTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    accent: AppAccent = AppAccent.EMERALD,
+    accent: AppAccent = AppAccent.DEFAULT,
     content: @Composable () -> Unit,
 ) {
     val extra = if (darkTheme) {
@@ -132,6 +137,7 @@ fun TubolsilloTheme(
             cardBorder = CardBorderDark,
             positive = PositiveDark,
             negative = NegativeDark,
+            chart = ChartPaletteDark,
         )
     } else {
         TubolsilloExtraColors(
@@ -144,6 +150,7 @@ fun TubolsilloTheme(
             cardBorder = CardBorderLight,
             positive = PositiveLight,
             negative = NegativeLight,
+            chart = ChartPaletteLight,
         )
     }
     val scheme = androidx.compose.runtime.remember(darkTheme, accent) {
@@ -153,6 +160,7 @@ fun TubolsilloTheme(
         MaterialTheme(
             colorScheme = scheme,
             typography = TubolsilloTypography,
+            shapes = TubolsilloMaterialShapes,
             content = content,
         )
     }

@@ -18,12 +18,11 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Wallet
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -46,6 +45,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import dev.tubolsillo.app.core.platform.rememberPermissionActions
+import dev.tubolsillo.app.ui.components.PrimaryButton
 import dev.tubolsillo.app.ui.dashboard.AddAccountDialog
 import dev.tubolsillo.app.ui.dashboard.DashboardViewModel
 import kotlinx.coroutines.launch
@@ -73,8 +74,16 @@ fun OnboardingScreen(
             icon = Icons.Filled.AutoAwesome,
             eyebrow = "AUTOMÁTICO",
             title = "Se registra solo",
-            body = "Los SMS y notificaciones de tus bancos se convierten en movimientos, " +
+            body = "Las notificaciones de las apps de tus bancos se convierten en movimientos, " +
                 "y los portales vinculados actualizan saldos al abrir la app.",
+        ),
+        OnboardingPage(
+            icon = Icons.Filled.NotificationsActive,
+            eyebrow = "CAPTURA AUTOMÁTICA",
+            title = "Permite que TuBolsillo lea las notificaciones de tus bancos",
+            body = "Con este permiso los movimientos se registran solos. " +
+                "Todo se procesa en tu teléfono: nada se sube a internet.",
+            requestCapturePermission = true,
         ),
         OnboardingPage(
             icon = Icons.Filled.Wallet,
@@ -85,10 +94,12 @@ fun OnboardingScreen(
         ),
     )
 
+    val permissions = rememberPermissionActions()
     val pager = rememberPagerState(pageCount = { pages.size })
     val scope = rememberCoroutineScope()
     var showAddAccount by remember { mutableStateOf(false) }
     val lastPage = pager.currentPage == pages.lastIndex
+    val isCapturePage = pages[pager.currentPage].requestCapturePermission
 
     // Surface fija el color de contenido: sin él los Text heredaban negro
     // sobre el fondo oscuro y el título se leía mal.
@@ -153,6 +164,33 @@ fun OnboardingScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                     )
+                    if (page.requestCapturePermission) {
+                        Spacer(Modifier.height(22.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            PrimaryButton(
+                                onClick = {
+                                    permissions.openNotificationAccessSettings()
+                                    scope.launch {
+                                        pager.animateScrollToPage(
+                                            (pager.currentPage + 1).coerceAtMost(pages.lastIndex)
+                                        )
+                                    }
+                                },
+                            ) { Text("Activar", fontWeight = FontWeight.SemiBold) }
+                            TextButton(
+                                onClick = {
+                                    scope.launch {
+                                        pager.animateScrollToPage(
+                                            (pager.currentPage + 1).coerceAtMost(pages.lastIndex)
+                                        )
+                                    }
+                                },
+                            ) { Text("Ahora no") }
+                        }
+                    }
                 }
             }
 
@@ -182,25 +220,21 @@ fun OnboardingScreen(
 
             Column(modifier = Modifier.padding(horizontal = 24.dp)) {
                 if (lastPage) {
-                    Button(
+                    PrimaryButton(
                         onClick = { showAddAccount = true },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp),
+                        modifier = Modifier.fillMaxWidth(),
                     ) { Text("Crear mi primera cuenta", fontWeight = FontWeight.SemiBold) }
                     Spacer(Modifier.height(6.dp))
                     TextButton(
                         onClick = onDone,
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("Empezar con la app") }
-                } else {
-                    Button(
+                } else if (!isCapturePage) {
+                    PrimaryButton(
                         onClick = {
                             scope.launch { pager.animateScrollToPage(pager.currentPage + 1) }
                         },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp),
+                        modifier = Modifier.fillMaxWidth(),
                     ) { Text("Siguiente", fontWeight = FontWeight.SemiBold) }
                 }
                 Spacer(Modifier.height(20.dp))
@@ -246,7 +280,7 @@ private fun HeroPanel(icon: ImageVector) {
         modifier = Modifier
             .fillMaxWidth()
             .height(236.dp)
-            .clip(RoundedCornerShape(28.dp))
+            .clip(dev.tubolsillo.app.ui.theme.TubolsilloShapes.sheet)
             .background(Brush.verticalGradient(listOf(start, end))),
         contentAlignment = Alignment.Center,
     ) {
@@ -286,4 +320,5 @@ private data class OnboardingPage(
     val eyebrow: String,
     val title: String,
     val body: String,
+    val requestCapturePermission: Boolean = false,
 )

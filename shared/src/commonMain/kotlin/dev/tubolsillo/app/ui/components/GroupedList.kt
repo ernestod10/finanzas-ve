@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.tubolsillo.app.ui.theme.TubolsilloColors
+import dev.tubolsillo.app.ui.theme.TubolsilloShapes
 
 /**
  * Lista agrupada al estilo iOS: UNA superficie continua por grupo con
@@ -31,11 +32,11 @@ import dev.tubolsillo.app.ui.theme.TubolsilloColors
  *
  * Es la estructura más reconocible de iOS (`lists-and-tables.md › Style`):
  * "the grouped style uses headers, footers, and additional space to separate
- * groups of data". El radio es 10dp — no 28, que lee Material.
+ * groups of data". Mantiene el radio de tarjeta del rediseño (16).
  */
-private val GroupShape = RoundedCornerShape(10.dp)
-private val GroupTopShape = RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp)
-private val GroupBottomShape = RoundedCornerShape(bottomStart = 10.dp, bottomEnd = 10.dp)
+private val GroupShape = TubolsilloShapes.card
+private val GroupTopShape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+private val GroupBottomShape = RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp)
 private val GroupMiddleShape = RoundedCornerShape(0.dp)
 
 /** Forma de cada fila cuando un grupo se virtualiza fila por fila en LazyColumn. */
@@ -71,7 +72,7 @@ fun GroupHeader(text: String, modifier: Modifier = Modifier) {
         text = text,
         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
         color = MaterialTheme.colorScheme.onBackground,
-        modifier = modifier.padding(start = 32.dp, end = 16.dp, top = 20.dp, bottom = 7.dp),
+        modifier = modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 7.dp),
     )
 }
 
@@ -89,7 +90,7 @@ fun GroupHeaderAction(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 32.dp, end = 20.dp, top = 22.dp, bottom = 7.dp),
+            .padding(start = 16.dp, end = 20.dp, top = 22.dp, bottom = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -119,7 +120,7 @@ fun GroupFooter(text: String, modifier: Modifier = Modifier) {
         text = text,
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = modifier.padding(start = 32.dp, end = 16.dp, top = 6.dp, bottom = 2.dp),
+        modifier = modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 2.dp),
     )
 }
 
@@ -134,7 +135,7 @@ fun GroupedGroup(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 2.dp),
-        shape = RoundedCornerShape(16.dp),
+        shape = TubolsilloShapes.card,
         color = TubolsilloColors.card,
         border = BorderStroke(1.dp, TubolsilloColors.cardBorder),
         shadowElevation = if (dark) 3.dp else 6.dp,
@@ -170,7 +171,8 @@ fun GroupRow(
 ) {
     val base = modifier
         .fillMaxWidth()
-        .heightIn(min = 44.dp)
+        // Fila no táctil: 44dp alcanza; si es clicable, el objetivo es 48dp.
+        .heightIn(min = if (onClick != null) 48.dp else 44.dp)
         .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
         .padding(horizontal = 16.dp, vertical = 11.dp)
 

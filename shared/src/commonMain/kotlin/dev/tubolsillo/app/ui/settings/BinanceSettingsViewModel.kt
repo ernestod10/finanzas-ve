@@ -44,10 +44,10 @@ class BinanceSettingsViewModel(
             val result = withContext(Dispatchers.Default) { binanceSync.sync() }
             _busy.value = false
             _status.value = if (result.isSuccess) {
-                if (result.accountsUpdated == 0 && result.newTransactions == 0) "✓ Conectado: al día"
-                else "✓ Conectado: ${result.accountsUpdated} cuentas, ${result.newTransactions} movimientos"
+                if (result.accountsUpdated == 0 && result.newTransactions == 0) "Conectado: al día"
+                else "Conectado: ${result.accountsUpdated} cuentas, ${result.newTransactions} movimientos"
             } else {
-                "✗ " + result.error
+                "Error: " + result.error
             }
         }
     }
@@ -65,7 +65,7 @@ class BinanceSettingsViewModel(
             _busy.value = true
             val result: SyncResult = withContext(Dispatchers.Default) { binanceSync.testConnection() }
             _busy.value = false
-            _status.value = if (result.isSuccess) "✓ Conexión OK" else "✗ " + result.error
+            _status.value = if (result.isSuccess) "Conexión OK" else "Error: " + result.error
         }
     }
 
@@ -77,12 +77,12 @@ class BinanceSettingsViewModel(
             _busy.value = false
             _status.value = if (result.isSuccess) {
                 if (result.accountsUpdated == 0 && result.newTransactions == 0) {
-                    "✓ Sincronizado: al día (sin cambios)"
+                    "Sincronizado: al día (sin cambios)"
                 } else {
-                    "✓ Sincronizado: ${result.accountsUpdated} cuentas, ${result.newTransactions} movimientos"
+                    "Sincronizado: ${result.accountsUpdated} cuentas, ${result.newTransactions} movimientos"
                 }
             } else {
-                "✗ " + result.error
+                "Error: " + result.error
             }
         }
     }
