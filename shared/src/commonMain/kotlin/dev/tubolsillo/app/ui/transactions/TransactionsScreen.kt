@@ -10,7 +10,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -27,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,12 +38,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.tubolsillo.app.core.db.dao.TransactionWithTags
+import dev.tubolsillo.app.core.platform.rememberCsvExportPicker
+import dev.tubolsillo.app.core.time.nowMillis
 import dev.tubolsillo.app.ui.account.TagTransactionDialog
 import dev.tubolsillo.app.ui.components.GroupFooter
 import dev.tubolsillo.app.ui.components.GroupHeader
 import dev.tubolsillo.app.ui.components.GroupedItemSurface
 import dev.tubolsillo.app.ui.components.IOSScreen
 import dev.tubolsillo.app.ui.components.TxRow
+import kotlinx.datetime.Instant
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
 import org.koin.compose.viewmodel.koinViewModel
 
 /**
@@ -50,8 +58,10 @@ import org.koin.compose.viewmodel.koinViewModel
 @Composable
 fun TransactionsScreen(
     viewModel: TransactionsViewModel = koinViewModel(),
+    onAdd: () -> Unit = {},
 ) {
     val groupedByDay by viewModel.groupedByDay.collectAsState()
+    val period by viewModel.period.collectAsState()
     val accounts by viewModel.accounts.collectAsState()
     val categories by viewModel.categories.collectAsState()
     val allTags by viewModel.allTags.collectAsState()
@@ -63,9 +73,29 @@ fun TransactionsScreen(
     val aiFilter by viewModel.aiFilter.collectAsState()
     val aiBusy by viewModel.aiBusy.collectAsState()
     val aiMessage by viewModel.aiMessage.collectAsState()
+    val exportStatus by viewModel.exportStatus.collectAsState()
+    val exportDate = Instant.fromEpochMilliseconds(nowMillis())
+        .toLocalDateTime(TimeZone.currentSystemDefault()).date.toString()
+    val exportPicker = rememberCsvExportPicker("tubolsillo-movimientos-$exportDate.csv") { result ->
+        viewModel.onExportResult(result)
+    }
     var editingTx by remember { mutableStateOf<TransactionWithTags?>(null) }
+    val snackbar = dev.tubolsillo.app.ui.components.LocalSnackbar.current
 
-    IOSScreen(title = "Registros") {
+    IOSScreen(
+        title = "Registros",
+        actions = {
+            IconButton(onClick = onAdd) {
+                Icon(Icons.Filled.Add, contentDescription = "Nuevo registro")
+            }
+            IconButton(
+                onClick = { viewModel.exportCsv(exportPicker) },
+                enabled = groupedByDay.isNotEmpty(),
+            ) {
+                Icon(Icons.Filled.FileDownload, contentDescription = "Exportar CSV")
+            }
+        },
+    ) {
         item(key = "search", contentType = "search") {
             Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                 OutlinedTextField(
@@ -116,8 +146,26 @@ fun TransactionsScreen(
             }
         }
 
+        exportStatus?.let { status ->
+            item(key = "export-status", contentType = "status") {
+                GroupFooter(status)
+            }
+        }
+
         item(key = "filters", contentType = "filters") {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    TransactionsPeriod.entries.forEach { option ->
+                        AccountFilterChip(
+                            label = option.label,
+                            selected = period == option,
+                            onClick = { viewModel.selectPeriod(option) },
+                        )
+                    }
+                }
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -217,10 +265,17 @@ fun TransactionsScreen(
     }
 
     editingTx?.let { tx ->
+        var hasInstallments by remember(tx.transaction.id) { mutableStateOf(false) }
+        var loanMessage by remember(tx.transaction.id) { mutableStateOf<String?>(null) }
+        LaunchedEffect(tx.transaction.id) {
+            hasInstallments = viewModel.isPurchaseWithInstallments(tx.transaction.id)
+            loanMessage = viewModel.loanMovementMessage(tx.transaction.id)
+        }
         TagTransactionDialog(
             tx = tx,
             allTags = allTags,
             categories = categories,
+            amountEditBlockedReason = loanMessage,
             onDismiss = { editingTx = null },
             onTag = { tagName, learn ->
                 viewModel.tagTransaction(tx.transaction.id, tagName, learn)
@@ -246,6 +301,15 @@ fun TransactionsScreen(
             onDelete = {
                 viewModel.deleteTransaction(tx.transaction.id)
                 editingTx = null
+                snackbar?.show(
+                    message = "Movimiento eliminado",
+                    actionLabel = "Deshacer",
+                ) { viewModel.undoDelete(tx.transaction.id) }
+            },
+            deleteMessage = if (hasInstallments) {
+                "Se anularán también las cuotas y sus pagos."
+            } else {
+                null
             },
         )
     }

@@ -17,6 +17,7 @@ fun ConfirmDeleteDialog(
     title: String,
     message: String,
     confirmLabel: String = "Eliminar",
+    destructive: Boolean = true,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -31,7 +32,11 @@ fun ConfirmDeleteDialog(
                     onConfirm()
                 },
             ) {
-                Text(confirmLabel, color = MaterialTheme.colorScheme.error)
+                Text(
+                    text = confirmLabel,
+                    color = if (destructive) MaterialTheme.colorScheme.error
+                    else MaterialTheme.colorScheme.primary,
+                )
             }
         },
         dismissButton = {

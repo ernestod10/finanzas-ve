@@ -24,11 +24,13 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.NorthEast
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Savings
+import androidx.compose.material.icons.filled.Screenshot
 import androidx.compose.material.icons.filled.SouthWest
 import androidx.compose.material.icons.filled.Subscriptions
 import androidx.compose.material.icons.filled.Wallet
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
@@ -52,20 +54,24 @@ import dev.tubolsillo.app.ui.account.AccountDetailScreen
 import dev.tubolsillo.app.ui.categories.CategoriesScreen
 import dev.tubolsillo.app.ui.components.AppBottomBar
 import dev.tubolsillo.app.ui.components.BottomBarItem
+import dev.tubolsillo.app.ui.components.LocalSnackbarHostState
+import dev.tubolsillo.app.ui.csv.CsvImportScreen
 import dev.tubolsillo.app.ui.dashboard.DashboardViewModel
 import dev.tubolsillo.app.ui.events.EventsScreen
 import dev.tubolsillo.app.ui.events.ReplayScreen
+import dev.tubolsillo.app.ui.health.ConnectionsHealthScreen
+import dev.tubolsillo.app.ui.home.ArchivedAccountsScreen
 import dev.tubolsillo.app.ui.home.HomeScreen
 import dev.tubolsillo.app.ui.plan.PlanScreen
 import dev.tubolsillo.app.ui.portal.PortalScreen
 import dev.tubolsillo.app.ui.record.InvoiceScreen
 import dev.tubolsillo.app.ui.record.NewRecordScreen
 import dev.tubolsillo.app.domain.repo.UpdateState
-import dev.tubolsillo.app.ui.review.EntryDraft
 import dev.tubolsillo.app.ui.review.EntryDraftHolder
 import dev.tubolsillo.app.ui.review.ReviewScreen
 import dev.tubolsillo.app.ui.classifier.ClassifierScreen
 import dev.tubolsillo.app.ui.savings.SavingsScreen
+import dev.tubolsillo.app.ui.loans.LoansScreen
 import dev.tubolsillo.app.ui.credits.CreditsScreen
 import dev.tubolsillo.app.ui.settings.AiModelScreen
 import dev.tubolsillo.app.ui.settings.BinanceSettingsScreen
@@ -109,11 +115,16 @@ object Routes {
     const val CREDITS = "credits"
     const val CLASSIFIER = "classifier"
     const val SAVINGS = "savings"
+    const val LOANS = "loans"
     const val PLAN = "plan"
     const val RECORD = "record/{income}?scan={scan}"
     const val REVIEW = "review"
     const val INVOICE = "invoice"
+    const val SCREENSHOT_IMPORT = "screenshot_import"
     const val SUBSCRIPTIONS = "subscriptions"
+    const val CSV_IMPORT = "csv_import"
+    const val HEALTH = "health"
+    const val ARCHIVED_ACCOUNTS = "archived_accounts"
 
     fun account(accountId: Long) = "account/$accountId"
 
@@ -166,7 +177,16 @@ private data class TopLevelDestination(
 )
 
 @Composable
-fun TubolsilloNavHost(startNewRecord: Boolean = false) {
+fun TubolsilloNavHost(
+    startNewRecord: Boolean = false,
+    openBudgets: Boolean = false,
+    onBudgetsOpened: () -> Unit = {},
+    openRates: Boolean = false,
+    onRatesOpened: () -> Unit = {},
+    openHome: Boolean = false,
+    onHomeOpened: () -> Unit = {},
+    onNewRecordOpened: () -> Unit = {},
+) {
     val navController = rememberNavController()
     val scope = rememberCoroutineScope()
     var showQuickActions by remember { mutableStateOf(false) }
@@ -185,7 +205,18 @@ fun TubolsilloNavHost(startNewRecord: Boolean = false) {
 
     // Alta rápida desde el widget: abre el formulario de gasto directamente.
     androidx.compose.runtime.LaunchedEffect(startNewRecord) {
-        if (startNewRecord) navController.navigate(Routes.record(false))
+        if (startNewRecord) {
+            navController.navigate(Routes.record(false)) { launchSingleTop = true }
+            onNewRecordOpened()
+        }
+    }
+
+    // Widget de tasas: abre Tasas una sola vez y consume el evento.
+    androidx.compose.runtime.LaunchedEffect(openRates) {
+        if (openRates) {
+            navController.navigate(Routes.RATES) { launchSingleTop = true }
+            onRatesOpened()
+        }
     }
 
     // El estado del pager se iza aquí para que la barra y el contenido miren lo
@@ -194,6 +225,31 @@ fun TubolsilloNavHost(startNewRecord: Boolean = false) {
         initialPage = 0,
         pageCount = { TabDestinations.size },
     )
+
+    // Petición one-shot de sub-pestaña de Inicio: 0 = disponible, 1 = presupuesto.
+    var initialTabRequest by remember { mutableStateOf<Int?>(null) }
+
+    // El widget de disponible vuelve al pager y a la pestaña de disponible.
+    androidx.compose.runtime.LaunchedEffect(openHome) {
+        if (openHome) {
+            navController.popBackStack(Routes.TABS, inclusive = false)
+            pagerState.scrollToPage(0)
+            initialTabRequest = 0
+            onHomeOpened()
+        }
+    }
+
+    // Un aviso de presupuesto: vuelve al pager, entra a Inicio y pide su
+    // pestaña "Presupuestos". Se consume una sola vez para no reaparecer al
+    // recomponer ni al rotar.
+    androidx.compose.runtime.LaunchedEffect(openBudgets) {
+        if (openBudgets) {
+            navController.popBackStack(Routes.TABS, inclusive = false)
+            pagerState.scrollToPage(0)
+            initialTabRequest = 1
+            onBudgetsOpened()
+        }
+    }
 
     val backStackEntry by navController.currentBackStackEntryAsState()
     val onTabs = backStackEntry?.destination?.route == Routes.TABS
@@ -214,45 +270,60 @@ fun TubolsilloNavHost(startNewRecord: Boolean = false) {
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = {
+            // El Scaffold posiciona la snackbar encima de la barra inferior,
+            // sin padding fijo ni depender de si la ruta la muestra.
+            val hostState = LocalSnackbarHostState.current
+            if (hostState != null) SnackbarHost(hostState)
+        },
         bottomBar = {
-            AppBottomBar(
-                items = TabDestinations.map { BottomBarItem(it.label, it.icon) },
-                selectedIndex = if (onTabs) pagerState.currentPage else -1,
-                onSelect = ::selectTab,
-                onAdd = { showQuickActions = !showQuickActions },
-                quickActionsOpen = showQuickActions,
-                quickActions = listOf(
-                    QuickActionItem("Gasto", Icons.Filled.SouthWest) {
-                        showQuickActions = false
-                        navController.navigate(Routes.record(false))
-                    },
-                    QuickActionItem("Ingreso", Icons.Filled.NorthEast) {
-                        showQuickActions = false
-                        navController.navigate(Routes.record(true))
-                    },
-                    // La factura tiene su propia vista: foto, lectura y confirmar.
-                    QuickActionItem("Factura", Icons.Filled.CameraAlt) {
-                        showQuickActions = false
-                        navController.navigate(Routes.INVOICE)
-                    },
-                    QuickActionItem("Cuenta", Icons.Filled.Wallet) {
-                        showQuickActions = false
-                        addAccountKind = AccountKind.CHECKING
-                    },
-                    QuickActionItem("Tarjeta", Icons.Filled.CreditCard) {
-                        showQuickActions = false
-                        addAccountKind = AccountKind.CREDIT_CARD
-                    },
-                    QuickActionItem("Ahorro", Icons.Filled.Savings) {
-                        showQuickActions = false
-                        navController.navigate(Routes.SAVINGS)
-                    },
-                    QuickActionItem("Suscrip.", Icons.Filled.Subscriptions) {
-                        showQuickActions = false
-                        navController.navigate(Routes.SUBSCRIPTIONS)
-                    },
-                ),
-            )
+            // Solo los destinos raíz muestran barra y FAB; lo empujado conserva
+            // "Volver" (DESIGN.md §7).
+            if (onTabs) {
+                AppBottomBar(
+                    items = TabDestinations.map { BottomBarItem(it.label, it.icon) },
+                    selectedIndex = pagerState.currentPage,
+                    onSelect = ::selectTab,
+                    onAdd = { showQuickActions = !showQuickActions },
+                    quickActionsOpen = showQuickActions,
+                    quickActions = listOf(
+                        QuickActionItem("Gasto", Icons.Filled.SouthWest) {
+                            showQuickActions = false
+                            navController.navigate(Routes.record(false))
+                        },
+                        QuickActionItem("Ingreso", Icons.Filled.NorthEast) {
+                            showQuickActions = false
+                            navController.navigate(Routes.record(true))
+                        },
+                        // La factura tiene su propia vista: foto, lectura y confirmar.
+                        QuickActionItem("Factura", Icons.Filled.CameraAlt) {
+                            showQuickActions = false
+                            navController.navigate(Routes.INVOICE)
+                        },
+                        // Capturas de Cashea/Ubii con OCR: arman la deuda y sus cuotas.
+                        QuickActionItem("Captura", Icons.Filled.Screenshot) {
+                            showQuickActions = false
+                            navController.navigate(Routes.SCREENSHOT_IMPORT)
+                        },
+                        QuickActionItem("Cuenta", Icons.Filled.Wallet) {
+                            showQuickActions = false
+                            addAccountKind = AccountKind.CHECKING
+                        },
+                        QuickActionItem("Tarjeta", Icons.Filled.CreditCard) {
+                            showQuickActions = false
+                            addAccountKind = AccountKind.CREDIT_CARD
+                        },
+                        QuickActionItem("Ahorro", Icons.Filled.Savings) {
+                            showQuickActions = false
+                            navController.navigate(Routes.SAVINGS)
+                        },
+                        QuickActionItem("Suscripciones", Icons.Filled.Subscriptions) {
+                            showQuickActions = false
+                            navController.navigate(Routes.SUBSCRIPTIONS)
+                        },
+                    ),
+                )
+            }
         },
     ) { innerPadding ->
         NavHost(
@@ -275,6 +346,8 @@ fun TubolsilloNavHost(startNewRecord: Boolean = false) {
                     TabPager(
                         pagerState = pagerState,
                         navController = navController,
+                        initialTabRequest = initialTabRequest,
+                        onInitialTabApplied = { initialTabRequest = null },
                     )
                     dev.tubolsillo.app.ui.assistant.AssistantOverlay()
                 }
@@ -297,6 +370,9 @@ fun TubolsilloNavHost(startNewRecord: Boolean = false) {
                     onBack = { navController.popBackStack() },
                 )
             }
+            composable(Routes.CSV_IMPORT) {
+                CsvImportScreen(onBack = { navController.popBackStack() })
+            }
             composable(Routes.INVOICE) {
                 val draftHolder: EntryDraftHolder = koinInject()
                 InvoiceScreen(
@@ -306,6 +382,11 @@ fun TubolsilloNavHost(startNewRecord: Boolean = false) {
                         navController.navigate(Routes.record(false))
                     },
                     onManual = { navController.navigate(Routes.record(false)) },
+                )
+            }
+            composable(Routes.SCREENSHOT_IMPORT) {
+                dev.tubolsillo.app.ui.capture.ScreenshotImportScreen(
+                    onBack = { navController.popBackStack() },
                 )
             }
             composable(Routes.PLAN) {
@@ -336,6 +417,12 @@ fun TubolsilloNavHost(startNewRecord: Boolean = false) {
                     onReplayClick = { navController.navigate(Routes.REPLAY) },
                 )
             }
+            composable(Routes.HEALTH) {
+                ConnectionsHealthScreen(
+                    onBack = { navController.popBackStack() },
+                    onEventsClick = { navController.navigate(Routes.EVENTS) },
+                )
+            }
             composable(Routes.REPLAY) {
                 ReplayScreen(onBack = { navController.popBackStack() })
             }
@@ -348,27 +435,19 @@ fun TubolsilloNavHost(startNewRecord: Boolean = false) {
             composable(Routes.SAVINGS) {
                 SavingsScreen(onBack = { navController.popBackStack() })
             }
+            composable(Routes.LOANS) {
+                LoansScreen(onBack = { navController.popBackStack() })
+            }
+            composable(Routes.ARCHIVED_ACCOUNTS) {
+                ArchivedAccountsScreen(onBack = { navController.popBackStack() })
+            }
             composable(Routes.CLASSIFIER) {
                 ClassifierScreen(onBack = { navController.popBackStack() })
             }
             composable(Routes.CREDITS) {
-                val draftHolder: EntryDraftHolder = koinInject()
                 CreditsScreen(
                     onBack = { navController.popBackStack() },
                     onOpenAccount = { id -> navController.navigate(Routes.account(id)) },
-                    onPay = { item ->
-                        val minor = item.dueAmountMinor ?: item.debtMinor
-                        val whole = minor / 100
-                        val cents = (minor % 100).toString().padStart(2, '0')
-                        draftHolder.put(
-                            EntryDraft(
-                                amount = "$whole,$cents",
-                                description = "Pago " + item.name,
-                                income = false,
-                            )
-                        )
-                        navController.navigate(Routes.record(false))
-                    },
                 )
             }
             composable(
@@ -446,6 +525,8 @@ fun TubolsilloNavHost(startNewRecord: Boolean = false) {
 private fun TabPager(
     pagerState: PagerState,
     navController: NavHostController,
+    initialTabRequest: Int?,
+    onInitialTabApplied: () -> Unit,
 ) {
     // Un solo DashboardViewModel para Inicio y Estadísticas: comparten período y
     // datos, así no hay dos consultas ni dos cálculos para lo mismo.
@@ -466,10 +547,14 @@ private fun TabPager(
                 onOpenRates = { navController.navigate(Routes.RATES) },
                 onOpenCredits = { navController.navigate(Routes.CREDITS) },
                 onManageCategories = { navController.navigate(Routes.CATEGORIES) },
+                initialTab = initialTabRequest,
+                onInitialTabApplied = onInitialTabApplied,
                 viewModel = dashboardViewModel,
             )
 
-            Routes.RECORDS -> TransactionsScreen()
+            Routes.RECORDS -> TransactionsScreen(
+                onAdd = { navController.navigate(Routes.record(false)) },
+            )
 
             Routes.STATS -> StatsScreen(viewModel = dashboardViewModel)
 
@@ -478,12 +563,17 @@ private fun TabPager(
                 onCreditsClick = { navController.navigate(Routes.CREDITS) },
                 onClassifierClick = { navController.navigate(Routes.CLASSIFIER) },
                 onSavingsClick = { navController.navigate(Routes.SAVINGS) },
+                onLoansClick = { navController.navigate(Routes.LOANS) },
                 onSubscriptionsClick = { navController.navigate(Routes.SUBSCRIPTIONS) },
                 onRatesClick = { navController.navigate(Routes.RATES) },
                 onBinanceClick = { navController.navigate(Routes.BINANCE) },
                 onEventsClick = { navController.navigate(Routes.EVENTS) },
+                onSyncHealthClick = { navController.navigate(Routes.HEALTH) },
                 onPortalClick = { navController.navigate(Routes.PORTAL) },
                 onReviewClick = { navController.navigate(Routes.REVIEW) },
+                onCsvImportClick = { navController.navigate(Routes.CSV_IMPORT) },
+                onScreenshotImportClick = { navController.navigate(Routes.SCREENSHOT_IMPORT) },
+                onArchivedAccountsClick = { navController.navigate(Routes.ARCHIVED_ACCOUNTS) },
             )
         }
     }

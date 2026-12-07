@@ -13,6 +13,7 @@ import dev.tubolsillo.app.core.db.dao.CurrencyRateDao
 import dev.tubolsillo.app.core.db.dao.InstallmentDao
 import dev.tubolsillo.app.core.db.dao.PlanItemDao
 import dev.tubolsillo.app.core.db.dao.PlanItemStateDao
+import dev.tubolsillo.app.core.db.dao.PersonalLoanDao
 import dev.tubolsillo.app.core.db.dao.TagDao
 import dev.tubolsillo.app.core.db.dao.TransactionDao
 import dev.tubolsillo.app.core.db.dao.TransferPairDao
@@ -25,6 +26,8 @@ import dev.tubolsillo.app.core.db.entity.CurrencyRateEntity
 import dev.tubolsillo.app.core.db.entity.InstallmentEntity
 import dev.tubolsillo.app.core.db.entity.PlanItemEntity
 import dev.tubolsillo.app.core.db.entity.PlanItemStateEntity
+import dev.tubolsillo.app.core.db.entity.PersonalLoanEntity
+import dev.tubolsillo.app.core.db.entity.PersonalLoanPaymentEntity
 import dev.tubolsillo.app.core.db.entity.SavingsGoalEntity
 import dev.tubolsillo.app.core.db.entity.SavingsContributionEntity
 import dev.tubolsillo.app.core.db.dao.SavingsGoalDao
@@ -58,8 +61,10 @@ import dev.tubolsillo.app.core.db.entity.TransferPairEntity
         PlanItemStateEntity::class,
         SavingsGoalEntity::class,
         SavingsContributionEntity::class,
+        PersonalLoanEntity::class,
+        PersonalLoanPaymentEntity::class,
     ],
-    version = 10,
+    version = 12,
     exportSchema = true,
 )
 abstract class TubolsilloDatabase : RoomDatabase() {
@@ -208,6 +213,59 @@ abstract class TubolsilloDatabase : RoomDatabase() {
             }
         }
 
+        /** v10→v11: vínculo de una cuota con el pago que la marcó como pagada. */
+        val MIGRATION_10_11 = object : androidx.room.migration.Migration(10, 11) {
+            override fun migrate(connection: androidx.sqlite.SQLiteConnection) {
+                connection.prepare("ALTER TABLE installments ADD COLUMN paymentTxId INTEGER")
+                    .use { it.step() }
+                connection.prepare("ALTER TABLE installments ADD COLUMN paymentKind TEXT")
+                    .use { it.step() }
+                connection.prepare("ALTER TABLE installments ADD COLUMN linkedPrevCategory TEXT")
+                    .use { it.step() }
+            }
+        }
+
+        /** v11→v12: préstamos personales y sus cobros/pagos. */
+        val MIGRATION_11_12 = object : androidx.room.migration.Migration(11, 12) {
+            override fun migrate(connection: androidx.sqlite.SQLiteConnection) {
+                connection.prepare(
+                    "CREATE TABLE IF NOT EXISTS `personal_loans` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`direction` TEXT NOT NULL, " +
+                        "`personName` TEXT NOT NULL, " +
+                        "`principalMinor` INTEGER NOT NULL, " +
+                        "`currency` TEXT NOT NULL, " +
+                        "`startedAt` INTEGER NOT NULL, " +
+                        "`dueAt` INTEGER, " +
+                        "`note` TEXT, " +
+                        "`status` TEXT NOT NULL, " +
+                        "`createdAt` INTEGER NOT NULL, " +
+                        "`archived` INTEGER NOT NULL, " +
+                        "`txId` INTEGER, " +
+                        "`linkedPrevCategory` TEXT)"
+                ).use { it.step() }
+                connection.prepare(
+                    "CREATE INDEX IF NOT EXISTS `index_personal_loans_personName` " +
+                        "ON `personal_loans` (`personName`)"
+                ).use { it.step() }
+                connection.prepare(
+                    "CREATE TABLE IF NOT EXISTS `personal_loan_payments` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`loanId` INTEGER NOT NULL, " +
+                        "`amountMinor` INTEGER NOT NULL, " +
+                        "`currency` TEXT NOT NULL, " +
+                        "`paidAt` INTEGER NOT NULL, " +
+                        "`txId` INTEGER, " +
+                        "`note` TEXT, " +
+                        "`linkedPrevCategory` TEXT)"
+                ).use { it.step() }
+                connection.prepare(
+                    "CREATE INDEX IF NOT EXISTS `index_personal_loan_payments_loanId` " +
+                        "ON `personal_loan_payments` (`loanId`)"
+                ).use { it.step() }
+            }
+        }
+
         /** v8→v9: reparto de un gasto en varias categorías. */
         val MIGRATION_8_9 = object : androidx.room.migration.Migration(8, 9) {
             override fun migrate(connection: androidx.sqlite.SQLiteConnection) {
@@ -277,4 +335,5 @@ abstract class TubolsilloDatabase : RoomDatabase() {
     abstract fun savingsGoalDao(): SavingsGoalDao
     abstract fun splitDao(): SplitDao
     abstract fun subscriptionDao(): SubscriptionDao
+    abstract fun personalLoanDao(): PersonalLoanDao
 }

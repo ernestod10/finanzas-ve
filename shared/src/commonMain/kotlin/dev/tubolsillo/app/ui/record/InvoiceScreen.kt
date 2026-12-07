@@ -11,11 +11,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.ReceiptLong
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -31,7 +29,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.tubolsillo.app.core.money.AmountNormalizer
 import dev.tubolsillo.app.core.money.Currency
-import dev.tubolsillo.app.core.money.MoneyFormatter
 import dev.tubolsillo.app.core.platform.rememberReceiptScanner
 import dev.tubolsillo.app.domain.receipts.ParsedReceipt
 import dev.tubolsillo.app.domain.receipts.ReceiptParser
@@ -40,9 +37,13 @@ import dev.tubolsillo.app.ui.components.GroupHeader
 import dev.tubolsillo.app.ui.components.GroupSeparator
 import dev.tubolsillo.app.ui.components.GroupedGroup
 import dev.tubolsillo.app.ui.components.IOSScreen
+import dev.tubolsillo.app.ui.components.PrimaryButton
+import dev.tubolsillo.app.ui.components.SecondaryButton
+import dev.tubolsillo.app.ui.components.MoneyText
 import dev.tubolsillo.app.ui.components.formatDate
 import dev.tubolsillo.app.ui.review.EntryDraft
 import dev.tubolsillo.app.ui.theme.TubolsilloColors
+import dev.tubolsillo.app.ui.theme.TubolsilloShapes
 
 /**
  * Vista propia para la factura: se toma la foto, el OCR corre en el teléfono y
@@ -146,7 +147,7 @@ fun InvoiceScreen(
                                         }.getOrNull()
                                     }
                                 },
-                                shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+                                                shape = TubolsilloShapes.chip,
                                 color = if (selected) MaterialTheme.colorScheme.primary
                                 else TubolsilloColors.tileFill,
                             ) {
@@ -160,23 +161,44 @@ fun InvoiceScreen(
                             }
                         }
                     }
-                    Button(
-                        onClick = {
-                            error = null
-                            parsed = null
-                            showRaw = false
-                            reading = true
-                            scan()
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.CameraAlt,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.size(8.dp))
-                        Text(if (parsed == null) "Escanear factura" else "Escanear otra vez")
+                    if (parsed == null) {
+                        PrimaryButton(
+                            onClick = {
+                                error = null
+                                parsed = null
+                                showRaw = false
+                                reading = true
+                                scan()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CameraAlt,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.size(8.dp))
+                            Text("Escanear factura")
+                        }
+                    } else {
+                        SecondaryButton(
+                            onClick = {
+                                error = null
+                                parsed = null
+                                showRaw = false
+                                reading = true
+                                scan()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CameraAlt,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.size(8.dp))
+                            Text("Escanear otra vez")
+                        }
                     }
                 }
             }
@@ -229,13 +251,13 @@ fun InvoiceScreen(
                                             val cents = (minor % 100).toString().padStart(2, '0')
                                             Surface(
                                                 onClick = { totalText = "$whole,$cents" },
-                                                shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+                                shape = TubolsilloShapes.chip,
                                                 color = TubolsilloColors.tileFill,
                                             ) {
-                                                Text(
-                                                    text = MoneyFormatter.formatMinor(minor, currencyCode),
+                                                MoneyText(
+                                                    amountMinor = minor,
+                                                    currency = currencyCode,
                                                     style = MaterialTheme.typography.labelLarge,
-                                                    color = MaterialTheme.colorScheme.onSurface,
                                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                                                 )
                                             }
@@ -264,7 +286,7 @@ fun InvoiceScreen(
                 }
                 item(key = "use") {
                     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                        Button(
+                        PrimaryButton(
                             onClick = {
                                 onUse(
                                     EntryDraft(
@@ -304,7 +326,7 @@ fun InvoiceScreen(
 
         item(key = "manual") {
             Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                OutlinedButton(
+                SecondaryButton(
                     onClick = onManual,
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("Escribir a mano") }

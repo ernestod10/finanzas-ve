@@ -70,7 +70,7 @@ fun PlanLineDialog(
 
                 line.suggestion?.let { suggestion ->
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = dev.tubolsillo.app.ui.theme.TubolsilloShapes.tile,
                         color = MaterialTheme.colorScheme.primaryContainer,
                         modifier = Modifier.fillMaxWidth(),
                     ) {

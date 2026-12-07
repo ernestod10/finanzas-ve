@@ -48,6 +48,8 @@ class SavingsRepository(
         amountMinor: Long,
         currency: String,
         accountId: Long? = null,
+        /** Movimiento ya creado que descuenta la cuenta (aporte cross-currency). */
+        existingTxId: Long? = null,
     ): Long {
         val signed = -kotlin.math.abs(amountMinor)
         val txId = if (accountId != null) {
@@ -61,7 +63,7 @@ class SavingsRepository(
                 accountRepository.applyTransactionDelta(accountId, signed, currency)
             }
         } else {
-            null
+            existingTxId
         }
         return savingsGoalDao.insertContribution(
             SavingsContributionEntity(
@@ -74,4 +76,13 @@ class SavingsRepository(
     }
 
     suspend fun archive(goalId: Long) = savingsGoalDao.archiveGoal(goalId)
+
+    /** Deshace un archivo: el objetivo vuelve con sus aportes intactos. */
+    suspend fun restore(goalId: Long) = savingsGoalDao.restoreGoal(goalId)
+
+    /** Aporte vinculado a un movimiento, si ese movimiento es un aporte. */
+    suspend fun contributionForTransaction(txId: Long): SavingsContributionEntity? =
+        savingsGoalDao.getContributionByTxId(txId)
+
+    suspend fun goalName(goalId: Long): String? = savingsGoalDao.getGoalById(goalId)?.name
 }

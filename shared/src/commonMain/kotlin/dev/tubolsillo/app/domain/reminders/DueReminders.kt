@@ -74,20 +74,23 @@ object DueReminders {
 
         for (installment in installments) {
             if (!installment.status.equals("PENDING", ignoreCase = true)) continue
-            val daysLeft = daysLeft(today, installment.dueAt) ?: continue
-            if (daysLeft !in 0..horizonDays) continue
+            val daysLeft = daysLeftSigned(today, installment.dueAt)
+            // Las vencidas se avisan hasta 30 días; después ya no aporta recordar.
+            if (daysLeft > horizonDays || daysLeft < -30) continue
             val account = accounts.firstOrNull { it.id == installment.accountId } ?: continue
             val name = account.name.ifBlank { Institution.fromKey(account.institution).displayName }
             alerts.add(
                 DueAlert(
                     key = "installment:" + installment.id + ":" + MonthBuckets.startOfDay(installment.dueAt),
-                    title = "Cuota de " + name + " " + when (daysLeft) {
-                        0 -> "vence hoy"
-                        1 -> "vence mañana"
+                    title = "Cuota de " + name + " " + when {
+                        daysLeft < 0 -> "vencida hace " + overdueLabel(-daysLeft)
+                        daysLeft == 0 -> "vence hoy"
+                        daysLeft == 1 -> "vence mañana"
                         else -> "vence en " + daysLeft + " días"
                     },
                     body = MoneyFormatter.formatMinor(installment.amountMinor, installment.currency) +
-                        " · vence el " + dayLabel(installment.dueAt),
+                        if (daysLeft < 0) " · venció el " + dayLabel(installment.dueAt)
+                        else " · vence el " + dayLabel(installment.dueAt),
                     dueAt = installment.dueAt,
                     daysLeft = daysLeft,
                 )
@@ -103,6 +106,15 @@ object DueReminders {
         if (dueDay < todayMs) return null
         return ((dueDay - todayMs) / DAY_MS).toInt()
     }
+
+    /** Igual que [daysLeft] pero con los días de atraso en negativo. */
+    private fun daysLeftSigned(todayMs: Long, dueAtMs: Long): Int {
+        val dueDay = MonthBuckets.startOfDay(dueAtMs)
+        return ((dueDay - todayMs) / DAY_MS).toInt()
+    }
+
+    private fun overdueLabel(days: Int): String =
+        days.toString() + if (days == 1) " día" else " días"
 
     private fun dayLabel(epochMs: Long): String {
         val date = kotlin.time.Instant.fromEpochMilliseconds(epochMs)

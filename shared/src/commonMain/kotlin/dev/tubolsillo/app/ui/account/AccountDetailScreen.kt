@@ -1,5 +1,6 @@
 package dev.tubolsillo.app.ui.account
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,12 +14,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ShowChart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -29,7 +34,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,11 +49,12 @@ import androidx.compose.ui.unit.dp
 import dev.tubolsillo.app.core.db.dao.TransactionWithTags
 import dev.tubolsillo.app.core.db.entity.TagEntity
 import dev.tubolsillo.app.core.money.MoneyFormatter
+import dev.tubolsillo.app.core.time.MonthBuckets
 import dev.tubolsillo.app.domain.model.AccountKind
 import dev.tubolsillo.app.domain.model.Institution
 import dev.tubolsillo.app.ui.components.ACCOUNT_PALETTE
 import dev.tubolsillo.app.ui.components.IOSScreen
-import dev.tubolsillo.app.ui.components.TagChip
+import dev.tubolsillo.app.ui.components.SplitEditorDialog
 import dev.tubolsillo.app.ui.components.parseAccountColor
 import dev.tubolsillo.app.ui.components.TxRow
 import dev.tubolsillo.app.ui.components.formatDate
@@ -64,6 +72,7 @@ fun AccountDetailScreen(
     val account by viewModel.account.collectAsState()
     val snapshots by viewModel.snapshots.collectAsState()
     val transactions by viewModel.transactions.collectAsState()
+    val allAccounts by viewModel.accounts.collectAsState()
     val allCategories by viewModel.categories.collectAsState()
     val catById = remember(allCategories) { allCategories.associateBy { it.id } }
     val recentSnapshots = remember(snapshots) { snapshots.take(30) }
@@ -71,6 +80,7 @@ fun AccountDetailScreen(
     var showLimitEdit by remember { mutableStateOf(false) }
     var showNameEdit by remember { mutableStateOf(false) }
     var taggingTx by remember { mutableStateOf<TransactionWithTags?>(null) }
+    val snackbar = dev.tubolsillo.app.ui.components.LocalSnackbar.current
 
     IOSScreen(
         title = account?.name ?: "Cuenta",
@@ -80,7 +90,7 @@ fun AccountDetailScreen(
             if (acc != null) {
                 dev.tubolsillo.app.ui.components.HeaderAction(
                     when {
-                        isBnplCashea(acc) -> "Disponible"
+                        isBnplCashea(acc) && acc.creditLimitMinor != null -> "Disponible"
                         AccountKind.fromKey(acc.kind).isDebt -> "Deuda"
                         else -> "Saldo"
                     }
@@ -122,21 +132,28 @@ fun AccountDetailScreen(
                                     append(" · ")
                                     append(it)
                                 }
-                            }.uppercase(),
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
                         )
                         TextButton(onClick = { showNameEdit = true }) { Text("Renombrar") }
                     }
+                    val esBnpl = kind == AccountKind.BNPL
+                    val bnplSinLimite = esBnpl && limitMinor == null
                     Text(
-                        text = if (isDebt) "DISPONIBLE" else "SALDO ACTUAL",
+                        text = when {
+                            bnplSinLimite -> "DEBES"
+                            isDebt -> "DISPONIBLE"
+                            else -> "SALDO ACTUAL"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = (when {
+                                bnplSinLimite -> debtMinor
                                 isDebt -> availableMinor ?: debtMinor
                                 else -> acc.lastBalanceMinor
                             })?.let { MoneyFormatter.formatMinor(it, acc.currency) } ?: "—",
@@ -149,7 +166,7 @@ fun AccountDetailScreen(
                         TextButton(onClick = { showBalanceEdit = true }) {
                             Text(
                                 when {
-                                    isBnplCashea(acc) -> "Editar disponible"
+                                    isBnplCashea(acc) && acc.creditLimitMinor != null -> "Editar disponible"
                                     isDebt -> "Editar deuda"
                                     else -> "Editar saldo"
                                 }
@@ -271,13 +288,22 @@ fun AccountDetailScreen(
 
     if (showBalanceEdit) {
         val acc = account
-        val initialVal = acc?.lastBalanceMinor?.let {
-            val v = it / 100.0
-            if (v == v.toLong().toDouble()) v.toLong().toString() else v.toString()
+        val initialVal = acc?.let { a ->
+            val current = when {
+                isBnplCashea(a) && a.creditLimitMinor != null ->
+                    (a.creditLimitMinor - kotlin.math.abs(a.lastBalanceMinor ?: 0L)).coerceAtLeast(0L)
+                AccountKind.fromKey(a.kind).isDebt -> kotlin.math.abs(a.lastBalanceMinor ?: 0L)
+                else -> a.lastBalanceMinor
+            }
+            current?.let {
+                val v = it / 100.0
+                if (v == v.toLong().toDouble()) v.toLong().toString() else v.toString()
+            }
         } ?: ""
         TextEditDialog(
             title = when {
-                acc != null && isBnplCashea(acc) -> "Saldo disponible (" + acc.currency + ")"
+                acc != null && isBnplCashea(acc) && acc.creditLimitMinor != null ->
+                    "Saldo disponible (" + acc.currency + ")"
                 acc != null && AccountKind.fromKey(acc.kind).isDebt ->
                     "Deuda actual (" + acc.currency + ")"
                 else -> "Saldo actual (" + (account?.currency ?: "") + ")"
@@ -309,10 +335,28 @@ fun AccountDetailScreen(
         )
     }
     taggingTx?.let { tx ->
+        var hasInstallments by remember(tx.transaction.id) { mutableStateOf(false) }
+        var savingsMessage by remember(tx.transaction.id) { mutableStateOf<String?>(null) }
+        var loanMessage by remember(tx.transaction.id) { mutableStateOf<String?>(null) }
+        LaunchedEffect(tx.transaction.id) {
+            hasInstallments = viewModel.isPurchaseWithInstallments(tx.transaction.id)
+            savingsMessage = viewModel.savingsContributionMessage(tx.transaction.id)
+            loanMessage = viewModel.loanMovementMessage(tx.transaction.id)
+        }
+        val moveBlockedReason = when {
+            tx.transaction.transferPairId != null ->
+                "No se puede mover: es parte de una transferencia."
+            hasInstallments ->
+                "No se puede mover: es una compra en cuotas de Cashea."
+            else -> null
+        }
         TagTransactionDialog(
             tx = tx,
             allTags = viewModel.allTags.collectAsState().value,
             categories = allCategories,
+            accounts = allAccounts,
+            moveBlockedReason = moveBlockedReason,
+            amountEditBlockedReason = savingsMessage ?: loanMessage,
             onDismiss = { taggingTx = null },
             onTag = { tagName, learn ->
                 viewModel.tagTransaction(tx.transaction.id, tagName, learn)
@@ -320,6 +364,10 @@ fun AccountDetailScreen(
             },
             onCategory = { categoryId ->
                 viewModel.setTransactionCategory(tx.transaction.id, categoryId)
+                taggingTx = null
+            },
+            onSplits = { parts ->
+                viewModel.setSplits(tx.transaction.id, parts)
                 taggingTx = null
             },
             onUpdateDetails = { newDesc, newMinor ->
@@ -331,9 +379,29 @@ fun AccountDetailScreen(
                 )
                 taggingTx = null
             },
+            onUpdateMovement = { newDesc, newMinor, newAt, newAccountId ->
+                viewModel.updateMovement(
+                    tx.transaction.id,
+                    newDesc,
+                    newMinor,
+                    tx.transaction.currency,
+                    newAt,
+                    newAccountId,
+                )
+                taggingTx = null
+            },
             onDelete = {
                 viewModel.deleteTransaction(tx.transaction.id)
                 taggingTx = null
+                snackbar?.show(
+                    message = "Movimiento eliminado",
+                    actionLabel = "Deshacer",
+                ) { viewModel.undoDelete(tx.transaction.id) }
+            },
+            deleteMessage = when {
+                hasInstallments -> "Se anularán también las cuotas y sus pagos."
+                savingsMessage != null -> "Se quitará también el aporte registrado en la meta."
+                else -> null
             },
         )
     }
@@ -480,24 +548,39 @@ private fun TextEditDialog(
  * presupuesto (aplicando a comercios iguales si "aprender" está activo),
  * editar descripción/monto, agregar etiquetas o eliminar el movimiento.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TagTransactionDialog(
     tx: TransactionWithTags,
     allTags: List<TagEntity>,
     categories: List<dev.tubolsillo.app.core.db.entity.CategoryEntity>,
+    accounts: List<dev.tubolsillo.app.core.db.entity.AccountEntity> = emptyList(),
+    moveBlockedReason: String? = null,
+    amountEditBlockedReason: String? = null,
     onDismiss: () -> Unit,
     onTag: (tagName: String, learn: Boolean) -> Unit,
     onCategory: (Long?) -> Unit,
     onUpdateDetails: ((description: String, amountMinor: Long) -> Unit)? = null,
+    onUpdateMovement: ((description: String, amountMinor: Long, occurredAt: Long, accountId: Long) -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
+    deleteMessage: String? = null,
     onSplits: ((List<Pair<Long?, Long>>) -> Unit)? = null,
 ) {
     var confirmDelete by remember { mutableStateOf(false) }
     var showSplitEditor by remember { mutableStateOf(false) }
+    var showDatePicker by remember { mutableStateOf(false) }
+    var showAccountPicker by remember { mutableStateOf(false) }
     var newTag by remember { mutableStateOf("") }
     var learn by remember { mutableStateOf(true) }
-    var editingDetails by remember { mutableStateOf(false) }
     var descText by remember(tx.transaction.id) { mutableStateOf(tx.transaction.description) }
+    var occurredAt by remember(tx.transaction.id) { mutableStateOf(tx.transaction.occurredAt) }
+    var targetAccountId by remember(tx.transaction.id) { mutableStateOf(tx.transaction.accountId) }
+    val moveAccounts = remember(accounts, tx.transaction.currency) {
+        accounts.filter { it.currency.equals(tx.transaction.currency, ignoreCase = true) }
+    }
+    val canMove = onUpdateMovement != null && moveBlockedReason == null &&
+        amountEditBlockedReason == null && moveAccounts.size > 1
+    val selectedAccountName = accounts.firstOrNull { it.id == targetAccountId }?.name
     val initialAbsMajor = remember(tx.transaction.id, tx.transaction.amountMinor) {
         val v = kotlin.math.abs(tx.transaction.amountMinor) / 100.0
         if (v == v.toLong().toDouble()) v.toLong().toString() else v.toString()
@@ -509,36 +592,26 @@ fun TagTransactionDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = tx.transaction.description,
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f),
-                )
-                if (onUpdateDetails != null) {
-                    TextButton(onClick = { editingDetails = !editingDetails }) {
-                        Text(if (editingDetails) "Ocultar" else "Editar")
-                    }
-                }
-            }
+            Text(
+                text = tx.transaction.description,
+                style = MaterialTheme.typography.titleMedium,
+            )
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (editingDetails && onUpdateDetails != null) {
+                if (onUpdateDetails != null) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
                             selected = isExpense,
                             onClick = { isExpense = true },
                             label = { Text("Gasto") },
+                            enabled = amountEditBlockedReason == null,
                         )
                         FilterChip(
                             selected = !isExpense,
                             onClick = { isExpense = false },
                             label = { Text("Ingreso") },
+                            enabled = amountEditBlockedReason == null,
                         )
                     }
                     OutlinedTextField(
@@ -553,8 +626,47 @@ fun TagTransactionDialog(
                         onValueChange = { amountText = it },
                         label = { Text("Monto (" + tx.transaction.currency + ")") },
                         singleLine = true,
+                        readOnly = amountEditBlockedReason != null,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    if (amountEditBlockedReason != null) {
+                        Text(
+                            text = amountEditBlockedReason,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (onUpdateMovement != null) {
+                        TextButton(
+                            onClick = { showDatePicker = true },
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                        ) {
+                            Text("Fecha: " + formatDate(occurredAt))
+                        }
+                        when {
+                            amountEditBlockedReason != null -> Unit
+
+                            moveBlockedReason != null -> Text(
+                                text = moveBlockedReason,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+
+                            canMove -> TextButton(
+                                onClick = { showAccountPicker = true },
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                            ) {
+                                Text("Cuenta: " + (selectedAccountName ?: "Elegir"))
+                            }
+
+                            else -> Text(
+                                text = "No hay otra cuenta en " + tx.transaction.currency +
+                                    " para mover el movimiento.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
 
                 Text(
@@ -622,13 +734,22 @@ fun TagTransactionDialog(
                         }
                     }
                 }
-                OutlinedTextField(
-                    value = newTag,
-                    onValueChange = { newTag = it },
-                    label = { Text("Nueva etiqueta (ej. Comida)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = newTag,
+                        onValueChange = { newTag = it },
+                        label = { Text("Nueva etiqueta (ej. Comida)") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        enabled = newTag.isNotBlank(),
+                        onClick = { onTag(newTag.trim(), learn) },
+                    ) { Text("Etiquetar") }
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = learn, onCheckedChange = { learn = it })
                     Text(
@@ -647,8 +768,9 @@ fun TagTransactionDialog(
                 if (confirmDelete) {
                     dev.tubolsillo.app.ui.components.ConfirmDeleteDialog(
                         title = "¿Eliminar movimiento?",
-                        message = "Se borrará \"" + tx.transaction.description.take(40) +
-                            "\" y su monto dejará de contar en los totales.",
+                        message = deleteMessage ?: ("Se borrará \"" +
+                            tx.transaction.description.take(40) +
+                            "\" y su monto dejará de contar en los totales."),
                         onConfirm = { onDelete?.invoke() },
                         onDismiss = { confirmDelete = false },
                     )
@@ -656,21 +778,32 @@ fun TagTransactionDialog(
             }
         },
         confirmButton = {
-            if (editingDetails && onUpdateDetails != null) {
-                val parsedMinor = dev.tubolsillo.app.core.money.AmountNormalizer.parseMinor(
-                    amountText,
-                    tx.transaction.currency,
-                )
-                TextButton(
+            val updateMovement = onUpdateMovement
+            val updateDetails = onUpdateDetails
+            val parsedMinor = dev.tubolsillo.app.core.money.AmountNormalizer.parseMinor(
+                amountText,
+                tx.transaction.currency,
+            )
+            when {
+                updateMovement != null -> TextButton(
                     enabled = descText.isNotBlank() && parsedMinor != null,
                     onClick = {
                         val minor = parsedMinor ?: return@TextButton
                         val signed = if (isExpense) -kotlin.math.abs(minor) else kotlin.math.abs(minor)
-                        onUpdateDetails(descText.trim(), signed)
+                        updateMovement(descText.trim(), signed, occurredAt, targetAccountId)
                     },
                 ) { Text("Guardar cambios") }
-            } else {
-                TextButton(
+
+                updateDetails != null -> TextButton(
+                    enabled = descText.isNotBlank() && parsedMinor != null,
+                    onClick = {
+                        val minor = parsedMinor ?: return@TextButton
+                        val signed = if (isExpense) -kotlin.math.abs(minor) else kotlin.math.abs(minor)
+                        updateDetails(descText.trim(), signed)
+                    },
+                ) { Text("Guardar cambios") }
+
+                else -> TextButton(
                     enabled = newTag.isNotBlank(),
                     onClick = { onTag(newTag.trim(), learn) },
                 ) { Text("Etiquetar") }
@@ -680,6 +813,81 @@ fun TagTransactionDialog(
             TextButton(onClick = onDismiss) { Text("Cerrar") }
         },
     )
+
+    if (showDatePicker) {
+        val picker = rememberDatePickerState(
+            initialSelectedDateMillis = MonthBuckets.toPickerMillis(occurredAt),
+        )
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        picker.selectedDateMillis?.let { picked ->
+                            val timeOfDay = occurredAt - MonthBuckets.startOfDay(occurredAt)
+                            occurredAt = MonthBuckets.fromPickerMillis(picked) + timeOfDay
+                        }
+                        showDatePicker = false
+                    },
+                ) { Text("Listo") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) { Text("Cancelar") }
+            },
+        ) {
+            DatePicker(state = picker)
+        }
+    }
+
+    if (showAccountPicker && canMove) {
+        AlertDialog(
+            onDismissRequest = { showAccountPicker = false },
+            title = { Text("Mover a otra cuenta") },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    moveAccounts.forEach { account ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    targetAccountId = account.id
+                                    showAccountPicker = false
+                                }
+                                .padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(account.name, modifier = Modifier.weight(1f))
+                            if (account.id == targetAccountId) {
+                                Text(
+                                    text = "Actual",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAccountPicker = false }) { Text("Cerrar") }
+            },
+        )
+    }
+
+    val saveSplits = onSplits
+    if (showSplitEditor && saveSplits != null) {
+        SplitEditorDialog(
+            totalMinor = tx.transaction.amountMinor,
+            currency = tx.transaction.currency,
+            categories = categories,
+            existing = tx.splits,
+            onDismiss = { showSplitEditor = false },
+            onSave = { parts ->
+                saveSplits(parts)
+                showSplitEditor = false
+            },
+        )
+    }
 }
 
 private fun isBnplCashea(acc: dev.tubolsillo.app.core.db.entity.AccountEntity): Boolean =

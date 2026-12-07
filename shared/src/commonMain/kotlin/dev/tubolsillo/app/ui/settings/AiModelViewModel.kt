@@ -29,6 +29,10 @@ class AiModelViewModel(
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
 
+    /** Motivo técnico del estado (memoria insuficiente, error del motor, etc.). */
+    private val _detail = MutableStateFlow<String?>(null)
+    val detail: StateFlow<String?> = _detail.asStateFlow()
+
     init {
         refresh()
     }
@@ -36,8 +40,23 @@ class AiModelViewModel(
     fun refresh() {
         viewModelScope.launch {
             manager.refresh()
-            _engine.value = runCatching { analyzer.engine() }.getOrDefault(AiEngine.NONE)
+            refreshEngineState()
         }
+    }
+
+    /** Vuelve a habilitar el modelo local que se desactivó tras cerrar la app. */
+    fun reenableLocalModel() {
+        viewModelScope.launch {
+            manager.reenableLocalModel()
+            manager.refresh()
+            refreshEngineState()
+            _message.value = "Modelo local vuelto a activar."
+        }
+    }
+
+    private suspend fun refreshEngineState() {
+        _engine.value = runCatching { analyzer.engine() }.getOrDefault(AiEngine.NONE)
+        _detail.value = runCatching { analyzer.statusDetail() }.getOrNull()
     }
 
     /** [path] es el archivo ya copiado por el picker al almacenamiento de la app. */
@@ -51,7 +70,7 @@ class AiModelViewModel(
             manager.installFromFile(path, id)
                 .onSuccess { _message.value = "Modelo importado. Se usará en la próxima lectura." }
                 .onFailure { _message.value = it.message ?: "No se pudo importar el modelo." }
-            _engine.value = runCatching { analyzer.engine() }.getOrDefault(AiEngine.NONE)
+            refreshEngineState()
             _busy.value = false
         }
     }
@@ -75,7 +94,7 @@ class AiModelViewModel(
             }
                 .onSuccess { _message.value = "Modelo descargado: " + model.name }
                 .onFailure { _message.value = it.message ?: "No se pudo descargar el modelo." }
-            _engine.value = runCatching { analyzer.engine() }.getOrDefault(AiEngine.NONE)
+            refreshEngineState()
             _downloadingId.value = null
             _progress.value = 0f
         }
@@ -86,7 +105,7 @@ class AiModelViewModel(
             _busy.value = true
             manager.remove()
             _message.value = "Modelo borrado."
-            _engine.value = runCatching { analyzer.engine() }.getOrDefault(AiEngine.NONE)
+            refreshEngineState()
             _busy.value = false
         }
     }

@@ -51,6 +51,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.tubolsillo.app.domain.assistant.AnswerRow
+import dev.tubolsillo.app.ui.theme.TubolsilloColors
+import dev.tubolsillo.app.ui.theme.TubolsilloShapes
 import org.koin.compose.viewmodel.koinViewModel
 
 /**
@@ -84,7 +86,7 @@ fun AssistantOverlay(viewModel: AssistantViewModel = koinViewModel()) {
                     ) { open = false },
             )
             Surface(
-                shape = RoundedCornerShape(22.dp),
+                shape = TubolsilloShapes.sheet,
                 color = MaterialTheme.colorScheme.surface,
                 shadowElevation = 16.dp,
                 modifier = Modifier
@@ -199,7 +201,7 @@ private fun ChatContent(
         }
         Surface(
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Row(
@@ -212,7 +214,7 @@ private fun ChatContent(
                     value = input,
                     onValueChange = { input = it },
                     placeholder = { Text("Escribe o elige una pregunta…") },
-                    shape = RoundedCornerShape(22.dp),
+                    shape = TubolsilloShapes.field,
                     modifier = Modifier.weight(1f),
                     maxLines = 3,
                 )
@@ -308,7 +310,7 @@ private fun MessageBubble(message: ChatMessage) {
                             dev.tubolsillo.app.ui.components.charts.DonutSlice(
                                 label = slice.label,
                                 value = slice.value,
-                                color = CHAT_PALETTE[index % CHAT_PALETTE.size],
+                                color = TubolsilloColors.chart[index % TubolsilloColors.chart.size],
                             )
                         },
                         centerTitle = message.chartTitle,
@@ -323,7 +325,7 @@ private fun MessageBubble(message: ChatMessage) {
                             Box(
                                 modifier = Modifier
                                     .size(8.dp)
-                                    .background(CHAT_PALETTE[index % CHAT_PALETTE.size], CircleShape),
+                                    .background(TubolsilloColors.chart[index % TubolsilloColors.chart.size], CircleShape),
                             )
                             Spacer(Modifier.size(6.dp))
                             Text(
@@ -383,13 +385,3 @@ private fun AnswerRowView(row: AnswerRow) {
         }
     }
 }
-
-/** Paleta categórica del chat (misma que la dona de Estadísticas). */
-private val CHAT_PALETTE = listOf(
-    androidx.compose.ui.graphics.Color(0xFFED494A),
-    androidx.compose.ui.graphics.Color(0xFF3D81F6),
-    androidx.compose.ui.graphics.Color(0xFF28C45F),
-    androidx.compose.ui.graphics.Color(0xFF7B3DEC),
-    androidx.compose.ui.graphics.Color(0xFFF59F19),
-    androidx.compose.ui.graphics.Color(0xFF16A599),
-)

@@ -8,22 +8,13 @@ import org.koin.compose.viewmodel.koinViewModel
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -34,13 +25,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import dev.tubolsillo.app.ui.components.IOSScreen
+import dev.tubolsillo.app.ui.components.PrimaryButton
+import dev.tubolsillo.app.ui.components.SecondaryButton
 
 /**
  * Conexión a Binance con llaves de SOLO LECTURA creadas en binance.com
  * (API Management → Create API → marcar únicamente "Enable Reading").
  * Las llaves se guardan cifradas en el Keystore (SecretStore).
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BinanceSettingsScreen(
     onBack: () -> Unit,
@@ -52,23 +45,16 @@ fun BinanceSettingsScreen(
     var apiKey by remember { mutableStateOf("") }
     var apiSecret by remember { mutableStateOf("") }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = { Text("Binance") },
-            navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
-                }
-            },
-        )
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-        ) {
+    IOSScreen(title = "Binance", onBack = onBack) {
+        item(key = "content") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+            ) {
             if (hasKeys) {
                 Text(
-                    text = "✓ Conectado con llaves de solo lectura",
+                    text = "Conectado con llaves de solo lectura",
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -83,12 +69,12 @@ fun BinanceSettingsScreen(
                     modifier = Modifier.padding(top = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Button(
+                    PrimaryButton(
                         onClick = { viewModel.syncNow() },
                         enabled = !busy,
                         modifier = Modifier.padding(end = 8.dp),
                     ) { Text("Sincronizar ahora") }
-                    OutlinedButton(
+                    SecondaryButton(
                         onClick = { viewModel.clearKeys() },
                         enabled = !busy,
                     ) { Text("Quitar llaves") }
@@ -104,24 +90,24 @@ fun BinanceSettingsScreen(
                 TextButton(
                     onClick = { openAppOrUrl(BINANCE_APP_API_MANAGEMENT_LINK, BINANCE_API_MANAGEMENT_URL) },
                     contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
-                ) { Text("Gestionar API en la app de Binance ↗") }
+                ) { Text("Gestionar API en la app de Binance") }
             } else {
                 Text(
                     text = "Conectar en 3 pasos:",
                     style = MaterialTheme.typography.bodyLarge,
                 )
                 Text(
-                    text = "1. Toca 'Abrir Gestión de API en la app' → Crear API\n" +
-                        "2. Create API → elige 'System generated' → marca SOLO 'Enable Reading'\n" +
-                        "3. Pega abajo la API Key y la Secret Key.",
+                    text = "1. Toca «Abrir Gestión de API en la app» y elige «Create API».\n" +
+                        "2. En «Create API» elige «System generated» y marca solo «Enable Reading».\n" +
+                        "3. Pega abajo la «API Key» y la «Secret Key».",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 4.dp),
                 )
-                OutlinedButton(
+                SecondaryButton(
                     onClick = { openAppOrUrl(BINANCE_APP_API_MANAGEMENT_LINK, BINANCE_API_MANAGEMENT_URL) },
                     modifier = Modifier.padding(top = 8.dp),
-                ) { Text("Abrir Gestión de API en la app ↗") }
+                ) { Text("Abrir Gestión de API en la app") }
                 // Si la app no está instalada (o no atiende el enlace) se abre
                 // la misma página en el navegador; este botón es la salida
                 // manual para cuando se prefiera el navegador.
@@ -152,7 +138,7 @@ fun BinanceSettingsScreen(
                     modifier = Modifier.padding(top = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Button(
+                    PrimaryButton(
                         onClick = { viewModel.saveKeys(apiKey, apiSecret) },
                         enabled = apiKey.isNotBlank() && apiSecret.isNotBlank(),
                     ) { Text("Guardar llaves") }
@@ -173,13 +159,14 @@ fun BinanceSettingsScreen(
                 Text(
                     text = it,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = if (it.startsWith("✗")) MaterialTheme.colorScheme.error
+                    color = if (it.startsWith("Error")) MaterialTheme.colorScheme.error
                     else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 12.dp),
                 )
             }
         }
     }
+}
 }
 
 private const val BINANCE_API_MANAGEMENT_URL = "https://www.binance.com/en/my/settings/api-management"

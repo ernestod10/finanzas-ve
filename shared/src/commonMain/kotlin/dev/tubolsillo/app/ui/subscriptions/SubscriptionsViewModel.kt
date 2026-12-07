@@ -47,6 +47,11 @@ class SubscriptionsViewModel(
         viewModelScope.launch { repository.archive(id) }
     }
 
+    /** Deshace el borrado: la suscripción vuelve con su mismo id. */
+    fun restore(id: Long) {
+        viewModelScope.launch { repository.restore(id) }
+    }
+
     fun clearMessage() {
         _message.value = null
     }

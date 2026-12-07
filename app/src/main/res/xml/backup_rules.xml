@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Respaldo y transferencia en Android 6 a 11. La base cifrada y el archivo
+  con su clave no se respaldan: el Keystore que descifra la clave no viaja con
+  la copia y la base restaurada quedaría imposible de abrir. allowBackup ya es
+  false; esto lo deja explícito por si cambia.
+-->
+<full-backup-content>
+    <exclude domain="database" path="." />
+    <exclude domain="sharedpref" path="tubolsillo_secrets.xml" />
+    <exclude domain="sharedpref" path="tubolsillo_db_security.xml" />
+</full-backup-content>

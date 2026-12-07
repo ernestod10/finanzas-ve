@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,10 +14,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.PieChart
@@ -32,7 +31,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -52,21 +50,10 @@ import dev.tubolsillo.app.ui.components.parseAccountColor
 import dev.tubolsillo.app.ui.dashboard.DashboardViewModel
 import dev.tubolsillo.app.ui.theme.TNUM
 import dev.tubolsillo.app.ui.theme.TubolsilloColors
+import dev.tubolsillo.app.ui.theme.TubolsilloShapes
 import org.koin.compose.viewmodel.koinViewModel
 import kotlin.math.abs
 import kotlin.math.roundToInt
-
-/** Paleta categórica para la dona cuando la categoría no tiene color propio. */
-private val CHART_PALETTE = listOf(
-    Color(0xFFED494A),
-    Color(0xFF3D81F6),
-    Color(0xFF28C45F),
-    Color(0xFF7B3DEC),
-    Color(0xFFF59F19),
-    Color(0xFF16A599),
-    Color(0xFF9A9DA1),
-    Color(0xFFC2410C),
-)
 
 /**
  * Estadísticas: cómo se movió el saldo y en qué se fue el gasto del período.
@@ -84,48 +71,51 @@ fun StatsScreen(viewModel: DashboardViewModel = koinViewModel()) {
     val dashboard by viewModel.dashboard.collectAsState()
     val plan by viewModel.planSummary.collectAsState()
 
-    Column(
+    LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .statusBarsPadding()
-            .padding(horizontal = 16.dp)
-            .padding(bottom = 24.dp),
+            .statusBarsPadding(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Spacer(Modifier.height(10.dp))
-        Text(
-            text = "Estadísticas",
-            style = MaterialTheme.typography.headlineLarge,
-            color = MaterialTheme.colorScheme.onBackground,
-        )
-        Text(
-            text = "Cómo se movió tu dinero",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(12.dp))
-        PeriodSelector(
-            month = month,
-            onPrevious = viewModel::previousMonth,
-            onNext = viewModel::nextMonth,
-        )
-        Spacer(Modifier.height(12.dp))
-        MonthSummaryCard(
-            summary = summary,
-            busy = summaryBusy,
-            availability = analyzerAvailability,
-            monthKey = month,
-            onGenerate = viewModel::generateSummary,
-        )
-        Spacer(Modifier.height(12.dp))
-        ForecastCard(
-            liquidUsd = dashboard?.totals?.assetsUsd ?: 0.0,
-            monthlyNetUsd = plan?.let { it.estimatedIncomeUsd - it.estimatedExpenseUsd } ?: 0.0,
-        )
-        Spacer(Modifier.height(12.dp))
-        TrendCard(stats)
-        Spacer(Modifier.height(12.dp))
-        DonutCard(stats)
+        item(key = "header") {
+            Column {
+                Text(
+                    text = "Estadísticas",
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+                Text(
+                    text = "Cómo se movió tu dinero",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        item(key = "period") {
+            PeriodSelector(
+                month = month,
+                onPrevious = viewModel::previousMonth,
+                onNext = viewModel::nextMonth,
+            )
+        }
+        item(key = "summary") {
+            MonthSummaryCard(
+                summary = summary,
+                busy = summaryBusy,
+                availability = analyzerAvailability,
+                monthKey = month,
+                onGenerate = viewModel::generateSummary,
+            )
+        }
+        item(key = "forecast") {
+            ForecastCard(
+                liquidUsd = dashboard?.totals?.assetsUsd ?: 0.0,
+                monthlyNetUsd = plan?.let { it.estimatedIncomeUsd - it.estimatedExpenseUsd } ?: 0.0,
+            )
+        }
+        item(key = "trend") { TrendCard(stats) }
+        item(key = "donut") { DonutCard(stats) }
     }
 }
 
@@ -297,7 +287,8 @@ private fun DonutCard(stats: StatsData?) {
             DonutSlice(
                 label = spend.name,
                 value = spend.amountUsd,
-                color = parseAccountColor(spend.colorHex) ?: CHART_PALETTE[index % CHART_PALETTE.size],
+                color = parseAccountColor(spend.colorHex)
+                    ?: TubolsilloColors.chart[index % TubolsilloColors.chart.size],
             )
         }
         val top = spends.first()
@@ -339,7 +330,7 @@ private fun DeltaChip(
         else -> TubolsilloColors.negative
     }
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = TubolsilloShapes.chip,
         color = color.copy(alpha = 0.12f),
     ) {
         Column(
@@ -421,12 +412,8 @@ private fun shareLabel(spend: CategorySpend, total: Double): String =
 @Composable
 private fun ForecastCard(liquidUsd: Double, monthlyNetUsd: Double) {
     val points = listOf(1, 3, 6)
-    Surface(
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
-        color = TubolsilloColors.card,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+    TubolsilloCard {
+        Column {
             Text(
                 text = "Próximos meses",
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),

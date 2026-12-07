@@ -35,6 +35,7 @@ object ExpenseBreakdown {
         for (tx in transactions) {
             if (tx.amountMinor >= 0) continue
             if (TransactionCategory.fromKey(tx.category) == TransactionCategory.TRANSFER) continue
+            if (TransactionCategory.fromKey(tx.category) == TransactionCategory.LOAN) continue
             val usd = tx.usdEquivalentMinor?.let { it / Money.pow10(2) }
                 ?: totalsCalculator.usdEquivalent(tx.amountMinor, tx.currency, rates)
             val parts = splitsByTx[tx.id].orEmpty().filter { it.amountMinor > 0 }

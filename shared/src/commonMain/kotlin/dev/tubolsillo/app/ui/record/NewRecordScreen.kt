@@ -47,21 +47,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.tubolsillo.app.core.money.AmountNormalizer
 import dev.tubolsillo.app.core.money.Currency
+import dev.tubolsillo.app.core.money.MinorText
 import dev.tubolsillo.app.core.time.MonthBuckets
 import dev.tubolsillo.app.core.time.nowMillis
-import dev.tubolsillo.app.domain.model.Institution
 import dev.tubolsillo.app.domain.model.TransactionCategory
+import dev.tubolsillo.app.ui.TestTags
 import dev.tubolsillo.app.ui.components.AmountDisplay
 import dev.tubolsillo.app.ui.components.AmountKeypad
+import dev.tubolsillo.app.ui.components.LocalSnackbar
 import dev.tubolsillo.app.ui.components.dayLabel
 import dev.tubolsillo.app.ui.dashboard.AddAccountDialog
 import dev.tubolsillo.app.ui.dashboard.DashboardViewModel
 import dev.tubolsillo.app.ui.review.EntryDraftHolder
 import dev.tubolsillo.app.ui.theme.TubolsilloColors
+import dev.tubolsillo.app.ui.theme.TubolsilloShapes
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 import kotlin.math.abs
@@ -91,26 +95,38 @@ fun NewRecordScreen(
     val draft = remember { draftHolder.take() }
     val settings: dev.tubolsillo.app.domain.repo.SettingsRepository = koinInject()
 
-    var isExpense by rememberSaveable {
-        mutableStateOf(draft?.let { !it.income } ?: !initialIncome)
+    // 0 = gasto, 1 = ingreso, 2 = transferencia entre cuentas propias.
+    var recordType by rememberSaveable {
+        mutableStateOf(if (draft?.let { !it.income } ?: !initialIncome) 0 else 1)
     }
+    val isExpense = recordType == 0
+    val isTransfer = recordType == 2
     var amountText by rememberSaveable { mutableStateOf(draft?.amount ?: "") }
+    var amountInText by rememberSaveable { mutableStateOf("") }
     var accountId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var transferToAccountId by rememberSaveable { mutableStateOf<Long?>(null) }
     var categoryId by rememberSaveable { mutableStateOf(draft?.categoryId) }
     var description by rememberSaveable { mutableStateOf(draft?.description ?: "") }
     var occurredAt by rememberSaveable { mutableStateOf(nowMillis()) }
-    var casheaEnabled by rememberSaveable { mutableStateOf(true) }
-    var showAccounts by remember { mutableStateOf(false) }
+    var casheaEnabled by rememberSaveable { mutableStateOf(false) }
+    var casheaInstallments by rememberSaveable { mutableStateOf(3) }
+    // 0 = cerrado, 1 = elegir origen, 2 = elegir destino.
+    var accountTarget by remember { mutableStateOf(0) }
+    var showAddAccount by remember { mutableStateOf(false) }
     var showCategories by remember { mutableStateOf(false) }
     var showDate by remember { mutableStateOf(false) }
     var describeText by rememberSaveable { mutableStateOf("") }
 
     var scanError by remember { mutableStateOf<String?>(null) }
+    val snackbar = LocalSnackbar.current
+    val rates by viewModel.rates.collectAsState()
 
     // Instantánea inicial para saber si hay cambios sin guardar.
     val initialAmount = remember { amountText }
+    val initialAmountIn = remember { amountInText }
     val initialDescription = remember { description }
-    val dirty = amountText != initialAmount || description != initialDescription
+    val dirty = amountText != initialAmount || amountInText != initialAmountIn ||
+        description != initialDescription
     var confirmDiscard by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf<String?>(null) }
@@ -131,9 +147,9 @@ fun NewRecordScreen(
             reading.merchant?.takeIf { it.isNotBlank() }?.let { description = it }
             reading.kind?.let { kind ->
                 if (kind.contains("income", true) || kind.contains("credit", true)) {
-                    isExpense = false
+                    recordType = 1
                 } else if (kind.contains("expense", true) || kind.contains("purchase", true)) {
-                    isExpense = true
+                    recordType = 0
                 }
             }
             reading.dayOffset?.let { offset -> occurredAt = nowMillis() + offset * DAY_MS }
@@ -145,8 +161,16 @@ fun NewRecordScreen(
     }
 
     val account = accounts.firstOrNull { it.id == (accountId ?: accounts.firstOrNull()?.id) }
+    val toAccount = accounts.firstOrNull { it.id == transferToAccountId && it.id != account?.id }
     val currency = account?.currency ?: "USD"
     val amountMinor = AmountNormalizer.parseMinor(amountText, currency)
+    val differentCurrencies = isTransfer && account != null && toAccount != null &&
+        !account.currency.equals(toAccount.currency, ignoreCase = true)
+    val amountInMinor = if (differentCurrencies) {
+        toAccount?.let { AmountNormalizer.parseMinor(amountInText, it.currency) }
+    } else {
+        amountMinor
+    }
     // Escaneo de factura: OCR en el teléfono. Primero se precarga con las
     // reglas (funciona sin IA) y después el modelo refina si está disponible.
     val scanReceipt = dev.tubolsillo.app.core.platform.rememberReceiptScanner { text, error ->
@@ -168,8 +192,17 @@ fun NewRecordScreen(
         if (initialScan) scanReceipt()
     }
 
-    val canSave = account != null && amountMinor != null && description.isNotBlank()
-    val isCashea = account?.let { Institution.fromKey(it.institution) == Institution.CASHEA } == true
+    val canSave = when {
+        account == null -> false
+        isTransfer -> toAccount != null && account.id != toAccount.id &&
+            amountMinor != null && abs(amountMinor) > 0L &&
+            (!differentCurrencies || (amountInMinor != null && abs(amountInMinor) > 0L))
+        else -> amountMinor != null && amountMinor != 0L
+    }
+    val isBnpl = !isTransfer && account?.let {
+        dev.tubolsillo.app.domain.model.AccountKind.fromKey(it.kind) ==
+            dev.tubolsillo.app.domain.model.AccountKind.BNPL
+    } == true
 
     // Cuenta inicial: la última usada para esta dirección; si no hay, la
     // primera que no sea de deuda (antes abría en Cashea por orden de lista).
@@ -184,11 +217,125 @@ fun NewRecordScreen(
         }
     }
 
+    // Destino por defecto: la primera cuenta distinta de la de origen.
+    androidx.compose.runtime.LaunchedEffect(accounts, isTransfer, account?.id) {
+        if (isTransfer && transferToAccountId == null) {
+            transferToAccountId = accounts.firstOrNull { it.id != account?.id }?.id
+        }
+    }
+
+    // Si las monedas difieren, el monto de entrada se prellena con la tasa
+    // vigente. El usuario puede corregirlo y la tasa implícita se recalcula.
+    androidx.compose.runtime.LaunchedEffect(isTransfer, account?.id, toAccount?.id, amountText, rates) {
+        if (!isTransfer || account == null || toAccount == null ||
+            account.currency.equals(toAccount.currency, ignoreCase = true)
+        ) {
+            amountInText = ""
+            return@LaunchedEffect
+        }
+        val out = AmountNormalizer.parseMinor(amountText, account.currency)
+        amountInText = if (out != null && out > 0L) {
+            TransferPreview.convertMinor(
+                amountMinor = out,
+                from = Currency.of(account.currency),
+                to = Currency.of(toAccount.currency),
+                rates = rates,
+            )?.let { MinorText.of(it, Currency.of(toAccount.currency)) } ?: ""
+        } else {
+            ""
+        }
+    }
+
+    val fallbackDescription = categories.firstOrNull { it.id == categoryId }?.name
+        ?: when {
+            isTransfer -> "Transferencia"
+            isExpense -> "Gasto"
+            else -> "Ingreso"
+        }
+    val effectiveDescription = description.trim().ifBlank { fallbackDescription }
+
     // Por qué no se puede guardar todavía: sin esto el botón apagado no dice nada.
     val missing = when {
         account == null -> "Elige la cuenta para guardar"
-        amountMinor == null -> "Escribe el monto"
-        else -> "Escribe una descripción"
+        isTransfer && toAccount == null -> "Elige la cuenta de destino"
+        isTransfer && toAccount != null && account.id == toAccount.id ->
+            "La cuenta de destino debe ser distinta"
+        amountMinor == null || amountMinor == 0L -> "Escribe el monto"
+        isTransfer && differentCurrencies && (amountInMinor == null || amountInMinor == 0L) ->
+            "Revisa el monto de entrada"
+        else -> null
+    }
+
+    fun triggerSave(closeAfter: Boolean) {
+        if (!canSave || saving) return
+        val acc = account ?: return
+        val minor = amountMinor ?: return
+        saving = true
+        saveError = null
+        scope.launch {
+            runCatching {
+                when {
+                    isTransfer -> {
+                        val target = toAccount ?: error("Elige la cuenta de destino")
+                        val out = abs(minor)
+                        val inn = if (differentCurrencies) {
+                            abs(amountInMinor ?: error("Revisa el monto de entrada"))
+                        } else {
+                            out
+                        }
+                        viewModel.saveTransfer(
+                            fromAccountId = acc.id,
+                            toAccountId = target.id,
+                            amountOutMinor = out,
+                            amountInMinor = inn,
+                            occurredAt = occurredAt,
+                            description = effectiveDescription,
+                        )
+                    }
+
+                    isExpense && isBnpl && casheaEnabled -> {
+                        // Compra a cuotas: un solo gasto por el total en la
+                        // línea BNPL; las cuotas son su desglose.
+                        viewModel.saveCasheaPurchase(
+                            accountId = acc.id,
+                            totalMinor = abs(minor),
+                            installmentsCount = casheaInstallments,
+                            currencyCode = acc.currency,
+                            description = effectiveDescription,
+                            category = TransactionCategory.MERCHANT,
+                            userCategoryId = categoryId,
+                            occurredAt = occurredAt,
+                        )
+                    }
+
+                    else -> {
+                        val signed = if (isExpense) -abs(minor) else abs(minor)
+                        viewModel.saveManualTransaction(
+                            accountId = acc.id,
+                            amountMinor = signed,
+                            currencyCode = acc.currency,
+                            description = effectiveDescription,
+                            category = TransactionCategory.MERCHANT,
+                            userCategoryId = categoryId,
+                            occurredAt = occurredAt,
+                        )
+                    }
+                }
+            }.onSuccess {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                if (!isTransfer) settings.setLastAccountId(isExpense, acc.id)
+                if (closeAfter) {
+                    onDone()
+                } else {
+                    amountText = ""
+                    amountInText = ""
+                    description = ""
+                    describeText = ""
+                    snackbar?.show("Guardado")
+                }
+            }.onFailure { saveError = "No se pudo guardar. Inténtalo otra vez." }
+            saving = false
+        }
     }
 
     Column(
@@ -217,46 +364,23 @@ fun NewRecordScreen(
             )
             TextButton(
                 enabled = canSave && !saving,
-                onClick = {
-                    val acc = account ?: return@TextButton
-                    val minor = amountMinor ?: return@TextButton
-                    val signed = if (isExpense) -abs(minor) else abs(minor)
-                    saving = true
-                    saveError = null
-                    scope.launch {
-                        runCatching {
-                            viewModel.saveManualTransaction(
-                                accountId = acc.id,
-                                amountMinor = signed,
-                                currencyCode = acc.currency,
-                                description = description.trim(),
-                                category = TransactionCategory.MERCHANT,
-                                userCategoryId = categoryId,
-                                casheaInstallmentMinor = if (isExpense && isCashea && casheaEnabled) abs(minor) else null,
-                                occurredAt = occurredAt,
-                            )
-                        }.onSuccess {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            settings.setLastAccountId(isExpense, acc.id)
-                            onDone()
-                        }
-                            .onFailure { saveError = "No se pudo guardar. Inténtalo otra vez." }
-                        saving = false
-                    }
-                },
+                onClick = { triggerSave(true) },
+                modifier = Modifier.testTag(TestTags.RECORD_SAVE),
             ) { Text(if (saving) "Guardando…" else "Guardar", fontWeight = FontWeight.SemiBold) }
         }
 
         if (!canSave) {
-            Text(
-                text = missing,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = androidx.compose.ui.text.style.TextAlign.End,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 4.dp),
-            )
+            missing?.let { message ->
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 4.dp),
+                )
+            }
         }
 
         Spacer(Modifier.height(8.dp))
@@ -267,7 +391,7 @@ fun NewRecordScreen(
             onValueChange = { describeText = it },
             label = { Text("Describir (ej. gasté 20 en taxi ayer)") },
             singleLine = true,
-            shape = RoundedCornerShape(14.dp),
+            shape = TubolsilloShapes.field,
             modifier = Modifier.fillMaxWidth(),
         )
         Row(
@@ -308,25 +432,102 @@ fun NewRecordScreen(
             )
         }
         Spacer(Modifier.height(8.dp))
-        TypeSegment(isExpense = isExpense, onChange = { isExpense = it })
+        TypeSegment(selected = recordType, onChange = { recordType = it })
 
         Spacer(Modifier.height(20.dp))
         AmountDisplay(text = amountText, currencyCode = currency)
-        Spacer(Modifier.height(20.dp))
+        if (!isTransfer) {
+            TransferPreview.equivalentLine(
+                amountMinor = amountMinor ?: 0L,
+                currency = Currency.of(currency),
+                rates = rates,
+            )?.let { line ->
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = line,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (isTransfer && differentCurrencies && account != null && toAccount != null) {
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = amountInText,
+                onValueChange = { amountInText = it },
+                label = { Text("Monto de entrada (" + toAccount.currency + ")") },
+                singleLine = true,
+                shape = TubolsilloShapes.field,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            val inMinor = amountInMinor
+            val outMinor = amountMinor
+            if (inMinor != null && outMinor != null && outMinor > 0L && inMinor > 0L) {
+                val rate = TransferPreview.implicitRate(
+                    amountOutMinor = outMinor,
+                    from = Currency.of(account.currency),
+                    amountInMinor = inMinor,
+                    to = Currency.of(toAccount.currency),
+                )
+                if (rate != null) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "1 " + account.currency + " = " +
+                            TransferPreview.formatRate(rate) + " " + toAccount.currency,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        // El keypad va pegado al monto: escribir y ver el resultado en el mismo
+        // lugar, sin bajar por cuenta, categoría y fecha antes de teclear.
+        AmountKeypad(
+            value = amountText,
+            onValueChange = { amountText = it },
+            decimals = Currency.of(currency).decimals,
+        )
+        if (!isTransfer) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                TextButton(
+                    enabled = canSave && !saving,
+                    onClick = { triggerSave(false) },
+                ) { Text("Guardar y otro") }
+            }
+        }
 
+        Spacer(Modifier.height(20.dp))
         SelectorRow(
             icon = { Icon(Icons.Filled.AccountBalanceWallet, null, tint = MaterialTheme.colorScheme.primary) },
-            label = account?.name ?: "Elegir cuenta",
+            label = account?.name
+                ?: if (isTransfer) "Elegir cuenta de origen" else "Elegir cuenta",
             value = account?.currency ?: "—",
-            onClick = { showAccounts = true },
+            onClick = { accountTarget = 1 },
+            modifier = Modifier.testTag(TestTags.RECORD_ACCOUNT_SELECTOR),
         )
-        Spacer(Modifier.height(8.dp))
-        SelectorRow(
-            icon = { Icon(Icons.Filled.Category, null, tint = MaterialTheme.colorScheme.primary) },
-            label = categories.firstOrNull { it.id == categoryId }?.name ?: "Sin categoría",
-            value = "Opcional",
-            onClick = { showCategories = true },
-        )
+        if (isTransfer) {
+            Spacer(Modifier.height(8.dp))
+            SelectorRow(
+                icon = { Icon(Icons.Filled.AccountBalanceWallet, null, tint = MaterialTheme.colorScheme.primary) },
+                label = toAccount?.name ?: "Elegir cuenta de destino",
+                value = toAccount?.currency ?: "—",
+                onClick = { accountTarget = 2 },
+            )
+        }
+        if (!isTransfer) {
+            Spacer(Modifier.height(8.dp))
+            SelectorRow(
+                icon = { Icon(Icons.Filled.Category, null, tint = MaterialTheme.colorScheme.primary) },
+                label = categories.firstOrNull { it.id == categoryId }?.name ?: "Sin categoría",
+                value = "Opcional",
+                onClick = { showCategories = true },
+                modifier = Modifier.testTag(TestTags.RECORD_CATEGORY_SELECTOR),
+            )
+        }
 
         Spacer(Modifier.height(14.dp))
         DateChips(
@@ -340,13 +541,15 @@ fun NewRecordScreen(
         OutlinedTextField(
             value = description,
             onValueChange = { description = it },
-            label = { Text("Descripción (ej. FARMACIA X)") },
+            label = { Text("Descripción (opcional)") },
             singleLine = true,
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth(),
+            shape = TubolsilloShapes.field,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(TestTags.RECORD_DESCRIPTION),
         )
 
-        if (isExpense && isCashea) {
+        if (isExpense && isBnpl) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -355,19 +558,26 @@ fun NewRecordScreen(
             ) {
                 Checkbox(checked = casheaEnabled, onCheckedChange = { casheaEnabled = it })
                 Text(
-                    text = "Agendar 3 cuotas cada 15 días (se ven en Créditos)",
+                    text = "Agendar cuotas cada 15 días (se ven en Créditos)",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            if (casheaEnabled) {
+                Row(
+                    modifier = Modifier.padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(3, 6, 9, 12).forEach { option ->
+                        androidx.compose.material3.FilterChip(
+                            selected = casheaInstallments == option,
+                            onClick = { casheaInstallments = option },
+                            label = { Text(option.toString()) },
+                        )
+                    }
+                }
+            }
         }
-
-        Spacer(Modifier.height(16.dp))
-        AmountKeypad(
-            value = amountText,
-            onValueChange = { amountText = it },
-            decimals = Currency.of(currency).decimals,
-        )
     }
 
     if (confirmDiscard) {
@@ -389,19 +599,43 @@ fun NewRecordScreen(
         )
     }
 
-    if (showAccounts) {
+    if (accountTarget != 0) {
+        val pickingDestination = accountTarget == 2
+        val options = if (pickingDestination) {
+            accounts.filter { it.id != account?.id }
+        } else {
+            accounts
+        }
         AlertDialog(
-            onDismissRequest = { showAccounts = false },
-            title = { Text("Cuenta") },
+            onDismissRequest = { accountTarget = 0 },
+            title = {
+                Text(
+                    if (pickingDestination) "Cuenta de destino"
+                    else if (isTransfer) "Cuenta de origen" else "Cuenta"
+                )
+            },
             text = {
-                Column {
-                    accounts.forEach { acc ->
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    if (options.isEmpty()) {
+                        Text(
+                            text = "No hay cuentas para elegir. Crea una para continuar.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 8.dp),
+                        )
+                    }
+                    options.forEach { acc ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .testTag(TestTags.accountOption(acc.name))
                                 .clickable {
-                                    accountId = acc.id
-                                    showAccounts = false
+                                    if (pickingDestination) {
+                                        transferToAccountId = acc.id
+                                    } else {
+                                        accountId = acc.id
+                                    }
+                                    accountTarget = 0
                                 }
                                 .padding(vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -414,10 +648,48 @@ fun NewRecordScreen(
                             )
                         }
                     }
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                accountTarget = 0
+                                showAddAccount = true
+                            }
+                            .padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Crear cuenta",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showAccounts = false }) { Text("Cerrar") }
+                TextButton(onClick = { accountTarget = 0 }) { Text("Cerrar") }
+            },
+        )
+    }
+
+    if (showAddAccount) {
+        AddAccountDialog(
+            onDismiss = { showAddAccount = false },
+            onSave = { institution, name, kind, currencyCode, initialMinor, limitMinor, colorHex ->
+                viewModel.addAccount(
+                    institution = institution,
+                    name = name,
+                    kind = kind,
+                    currencyCode = currencyCode,
+                    initialBalanceMinor = initialMinor,
+                    creditLimitMinor = limitMinor,
+                    colorHex = colorHex,
+                )
+                showAddAccount = false
             },
         )
     }
@@ -428,12 +700,20 @@ fun NewRecordScreen(
             title = { Text("Categoría") },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    CategoryOption("Sin categoría", selected = categoryId == null) {
+                    CategoryOption(
+                        label = "Sin categoría",
+                        selected = categoryId == null,
+                        tag = TestTags.categoryOption("Sin categoría"),
+                    ) {
                         categoryId = null
                         showCategories = false
                     }
                     categories.forEach { category ->
-                        CategoryOption(category.name, selected = categoryId == category.id) {
+                        CategoryOption(
+                            label = category.name,
+                            selected = categoryId == category.id,
+                            tag = TestTags.categoryOption(category.name),
+                        ) {
                             categoryId = category.id
                             showCategories = false
                         }
@@ -473,18 +753,21 @@ fun NewRecordScreen(
 }
 
 @Composable
-private fun TypeSegment(isExpense: Boolean, onChange: (Boolean) -> Unit) {
+private fun TypeSegment(selected: Int, onChange: (Int) -> Unit) {
     Surface(
         shape = RoundedCornerShape(50),
         color = TubolsilloColors.tileFill,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(modifier = Modifier.padding(4.dp)) {
-            SegmentOption("Gasto", selected = isExpense, modifier = Modifier.weight(1f)) {
-                onChange(true)
+            SegmentOption("Gasto", selected = selected == 0, modifier = Modifier.weight(1f)) {
+                onChange(0)
             }
-            SegmentOption("Ingreso", selected = !isExpense, modifier = Modifier.weight(1f)) {
-                onChange(false)
+            SegmentOption("Ingreso", selected = selected == 1, modifier = Modifier.weight(1f)) {
+                onChange(1)
+            }
+            SegmentOption("Transferencia", selected = selected == 2, modifier = Modifier.weight(1f)) {
+                onChange(2)
             }
         }
     }
@@ -501,7 +784,7 @@ private fun SegmentOption(
         shape = RoundedCornerShape(50),
         color = if (selected) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent,
         modifier = modifier
-            .heightIn(min = 38.dp)
+            .heightIn(min = 48.dp)
             .clickable(onClick = onClick),
     ) {
         Row(
@@ -526,11 +809,12 @@ private fun SelectorRow(
     label: String,
     value: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = TubolsilloShapes.field,
         color = TubolsilloColors.tileFill,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
     ) {
@@ -591,7 +875,7 @@ private fun DateChip(
         shape = RoundedCornerShape(50),
         color = if (selected) MaterialTheme.colorScheme.primaryContainer else TubolsilloColors.tileFill,
         modifier = modifier
-            .heightIn(min = 38.dp)
+            .heightIn(min = 48.dp)
             .clickable(onClick = onClick),
     ) {
         Row(
@@ -620,11 +904,17 @@ private fun DateChip(
 }
 
 @Composable
-private fun CategoryOption(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun CategoryOption(
+    label: String,
+    selected: Boolean,
+    tag: String,
+    onClick: () -> Unit,
+) {
     Column {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .testTag(tag)
                 .clickable(onClick = onClick)
                 .padding(vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,

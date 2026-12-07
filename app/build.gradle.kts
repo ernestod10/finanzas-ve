@@ -57,17 +57,18 @@ android {
         targetSdk = 35
         versionCode = appVersionCode
         versionName = appVersionName
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunner = "dev.tubolsillo.app.smoke.TubolsilloTestRunner"
 
-        // MediaPipe LLM trae un .so de ~13 MB por ABI. El APK se distribuye
-        // solo para arm64 (todos los teléfonos soportados por AICore lo son);
-        // así no pesa 62 MB por incluir x86/armeabi-v7a que nadie usa.
-        ndk {
-            abiFilters += listOf("arm64-v8a")
-        }
     }
 
     buildTypes {
+        debug {
+            // Los tests instrumentados corren también en emuladores x86_64; el
+            // APK de release sigue siendo solo arm64 (ver buildTypes.release).
+            ndk {
+                abiFilters += listOf("arm64-v8a", "x86_64")
+            }
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -77,6 +78,12 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            // MediaPipe LLM trae un .so de ~13 MB por ABI. El APK público se
+            // distribuye solo para arm64 (todos los teléfonos soportados por
+            // AICore lo son).
+            ndk {
+                abiFilters += listOf("arm64-v8a")
+            }
         }
     }
 
@@ -94,6 +101,10 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+
+    // Los esquemas exportados por Room viven en :shared; el test instrumentado
+    // de migraciones los lee como assets del APK de test.
+    sourceSets.getByName("androidTest").assets.srcDir("../shared/schemas")
 }
 
 kotlin {
@@ -104,6 +115,27 @@ kotlin {
 
 dependencies {
     implementation(project(":shared"))
+
+    // Instrumentados: migración real de SQLite plano a SQLCipher (requiere
+    // dispositivo/emulador; no corre en la JVM).
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.rules)
+    androidTestImplementation(libs.espresso.core)
+    androidTestImplementation(libs.sqlite.core)
+    androidTestImplementation(libs.sqlcipher.android)
+    androidTestImplementation(libs.room.testing)
+    // Red de mentira en los tests: ninguna llamada sale a internet.
+    androidTestImplementation(libs.ktor.client.mock)
+    androidTestImplementation(libs.ktor.client.content.negotiation)
+    androidTestImplementation(libs.ktor.serialization.kotlinx.json)
+    androidTestImplementation(libs.kotlinx.serialization.json)
+    // Acceso al DataStore de SettingsRepository para limpiarlo entre tests.
+    androidTestImplementation(libs.datastore.preferences)
+    // Smoke tests de UI: versión de Compose tomada del BOM ya usado por la app.
+    androidTestImplementation(platform(libs.compose.bom))
+    androidTestImplementation(libs.compose.ui.test.junit4)
+    debugImplementation(libs.compose.ui.test.manifest)
 
     // Compose mínimo para MainActivity (la UI completa vive en shared).
     implementation(platform(libs.compose.bom))

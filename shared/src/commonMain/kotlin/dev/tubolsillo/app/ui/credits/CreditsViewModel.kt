@@ -2,106 +2,164 @@ package dev.tubolsillo.app.ui.credits
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.tubolsillo.app.core.db.entity.AccountEntity
+import dev.tubolsillo.app.core.db.entity.InstallmentEntity
+import dev.tubolsillo.app.core.money.AmountNormalizer
+import dev.tubolsillo.app.domain.model.AccountKind
 import dev.tubolsillo.app.domain.model.CreditsOverview
+import dev.tubolsillo.app.domain.model.TransactionCategory
+import dev.tubolsillo.app.domain.repo.AccountRepository
 import dev.tubolsillo.app.domain.repo.CreditsRepository
-import kotlinx.coroutines.flow.MutableStateFlow
+import dev.tubolsillo.app.domain.usecase.CreateCasheaPurchase
+import dev.tubolsillo.app.domain.usecase.CurrencyConverter
+import dev.tubolsillo.app.domain.usecase.InstallmentPaymentMatcher
+import dev.tubolsillo.app.domain.usecase.PayInstallment
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import androidx.lifecycle.viewModelScope
-import dev.tubolsillo.app.core.money.AmountNormalizer
-import dev.tubolsillo.app.core.money.MoneyFormatter
-import dev.tubolsillo.app.core.db.dao.InstallmentDao
-import dev.tubolsillo.app.core.db.entity.InstallmentEntity
-import dev.tubolsillo.app.domain.model.AccountKind
-import dev.tubolsillo.app.domain.model.Institution
-import dev.tubolsillo.app.domain.model.SourceType
-import dev.tubolsillo.app.domain.repo.AccountRepository
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** Deudas vivas (tarjetas, Cashea y cuotas) con su próxima fecha de pago. */
 class CreditsViewModel(
-    repository: CreditsRepository,
+    private val repository: CreditsRepository,
     private val accountRepository: AccountRepository,
-    private val installmentDao: InstallmentDao,
+    private val createCasheaPurchase: CreateCasheaPurchase,
+    private val payInstallment: PayInstallment,
+    private val converter: CurrencyConverter,
 ) : ViewModel() {
     val overview: StateFlow<CreditsOverview> = repository.observe()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CreditsOverview())
 
-    /**
-     * Guarda el límite de una tarjeta. Es lo que falta para que la deuda salga
-     * sola cuando el banco (BNC) solo publica el disponible: deuda = límite −
-     * disponible.
-     */
-    private val _message = MutableStateFlow<String?>(null)
-    val message: StateFlow<String?> = _message
+    val pendingInstallments: StateFlow<List<InstallmentEntity>> =
+        repository.observePendingInstallments()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    fun clearMessage() {
-        _message.value = null
-    }
+    /** Solo cuentas líquidas: una deuda no paga otra deuda. */
+    val liquidAccounts: StateFlow<List<AccountEntity>> = accountRepository.observeActive()
+        .map { accounts -> accounts.filter { !AccountKind.fromKey(it.kind).isDebt } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val events: SharedFlow<String> = _events.asSharedFlow()
 
     /**
-     * Compra de Cashea: se paga una inicial y el resto en 3, 6, 9 o 12 cuotas
-     * cada 15 días. Se guardan como cuotas pendientes (lo que la pantalla de
-     * Créditos suma como deuda) y se registra el saldo de la cuenta BNPL.
+     * Compra de Cashea con devengo: el total se registra UNA vez como gasto en
+     * la línea BNPL y el resto se reparte en cuotas quincenales.
      */
     fun addCasheaPurchase(
         description: String,
         totalText: String,
         initialText: String,
         installments: Int,
-        firstDueAt: Long,
+        purchaseAt: Long,
+        currencyCode: String,
+        initialPaymentAccountId: Long? = null,
     ) {
-        val total = AmountNormalizer.parseMinor(totalText, "VES") ?: return
-        val initial = AmountNormalizer.parseMinor(initialText.ifBlank { "0" }, "VES") ?: 0L
+        val total = AmountNormalizer.parseMinor(totalText, currencyCode) ?: return
+        val initial = AmountNormalizer.parseMinor(initialText.ifBlank { "0" }, currencyCode) ?: 0L
         if (total <= 0 || initial < 0 || initial >= total || installments !in listOf(3, 6, 9, 12)) {
-            _message.value = "Revisa los montos y el número de cuotas."
+            _events.tryEmit("Revisa los montos y el número de cuotas.")
             return
         }
         viewModelScope.launch {
-            val financed = total - initial
-            val per = financed / installments
-            val remainder = financed - per * installments
-            val account = accountRepository.observeActive().first()
-                .firstOrNull { it.institution == Institution.CASHEA.key && it.kind == AccountKind.BNPL.key }
-                ?: accountRepository.create(
-                    institution = Institution.CASHEA,
-                    name = "Cashea",
-                    kind = AccountKind.BNPL,
-                    currencyCode = "VES",
-                    initialBalanceMinor = null,
-                    creditLimitMinor = null,
-                ).let { accountRepository.getById(it) }
-
-            val dayMs = 86_400_000L
-            for (i in 0 until installments) {
-                // La última cuota absorbe el redondeo para que sumen exacto.
-                val amount = per + if (i == installments - 1) remainder else 0L
-                installmentDao.insert(
-                    InstallmentEntity(
-                        accountId = account?.id ?: return@launch,
-                        dueAt = firstDueAt + i * 15L * dayMs,
-                        amountMinor = amount,
-                        currency = "VES",
-                        status = "PENDING",
+            runCatching {
+                createCasheaPurchase.execute(
+                    CreateCasheaPurchase.Request(
+                        totalMinor = total,
+                        initialMinor = initial,
+                        installmentsCount = installments,
+                        occurredAt = purchaseAt,
+                        description = description.ifBlank { "Compra en Cashea" },
+                        category = TransactionCategory.MERCHANT,
+                        inputCurrency = currencyCode,
+                        initialPaymentAccountId = initialPaymentAccountId,
                     )
                 )
-            }
-            account?.let {
-                val current = it.lastBalanceMinor ?: 0L
-                accountRepository.recordBalance(
-                    accountId = it.id,
-                    amountMinor = current - financed,
-                    currencyCode = "VES",
-                    source = SourceType.MANUAL,
-                    rawText = "cashea:" + description.ifBlank { "compra" },
+            }.onSuccess {
+                _events.tryEmit(
+                    "Compra de Cashea agregada: " + installments + " cuotas cada 15 días."
                 )
+            }.onFailure {
+                _events.tryEmit(it.message ?: "No se pudo agregar la compra.")
             }
-            _message.value = "Compra de Cashea agregada: " + installments + " cuotas de " +
-                MoneyFormatter.formatMinor(per, "VES") + " cada 15 días."
         }
     }
+
+    suspend fun pay(
+        installmentId: Long,
+        fromAccountId: Long,
+        amountText: String,
+        fromCurrency: String,
+        occurredAt: Long,
+        allowMismatch: Boolean = false,
+    ): Boolean {
+        val amount = AmountNormalizer.parseMinor(amountText, fromCurrency)
+        if (amount == null || amount <= 0L) {
+            _events.tryEmit("Escribe un monto mayor que cero.")
+            return false
+        }
+        return runCatching {
+            payInstallment.execute(
+                installmentId = installmentId,
+                fromAccountId = fromAccountId,
+                amountMinor = amount,
+                occurredAt = occurredAt,
+                allowMismatch = allowMismatch,
+            )
+        }.onFailure {
+            _events.tryEmit(it.message ?: "No se pudo pagar la cuota.")
+        }.isSuccess
+    }
+
+    suspend fun linkExisting(
+        installmentId: Long,
+        transactionId: Long,
+        allowMismatch: Boolean = false,
+    ): Boolean {
+        return runCatching {
+            payInstallment.linkExisting(installmentId, transactionId, allowMismatch)
+        }.onFailure {
+            _events.tryEmit(it.message ?: "No se pudo vincular el pago.")
+        }.isSuccess
+    }
+
+    /** Revierte la cuota según lo guardado en la base, no según memoria. */
+    suspend fun undoInstallment(installmentId: Long): Boolean {
+        val done = runCatching { payInstallment.undoByInstallment(installmentId) }
+            .getOrDefault(false)
+        _events.tryEmit(
+            if (done) "Pago deshecho." else "No se pudo deshacer el pago."
+        )
+        return done
+    }
+
+    suspend fun markPaid(installmentId: Long): Boolean {
+        val done = runCatching { payInstallment.markPaid(installmentId) }.getOrDefault(false)
+        if (!done) _events.tryEmit("La cuota ya estaba pagada.")
+        return done
+    }
+
+    /** Candidatos para vincular la cuota a un movimiento existente. */
+    suspend fun paymentCandidates(
+        installmentId: Long,
+        windowDays: Int,
+    ): List<InstallmentPaymentMatcher.Candidate> =
+        runCatching { repository.paymentCandidates(installmentId, windowDays) }
+            .getOrDefault(emptyList())
+
+    /** Equivalente de [amountMinor] entre monedas con la tasa del día. */
+    suspend fun previewAmount(
+        amountMinor: Long,
+        fromCurrency: String,
+        toCurrency: String,
+        at: Long,
+    ): Long? = runCatching {
+        converter.convertMinor(amountMinor, fromCurrency, toCurrency, at)
+    }.getOrNull()
 
     fun setLimit(accountId: Long, currency: String, text: String) {
         val minor = AmountNormalizer.parseMinor(text, currency) ?: return

@@ -32,3 +32,11 @@
 # están en el artefacto y no se tocan.
 -dontwarn com.google.mediapipe.framework.**
 -dontwarn com.google.mediapipe.tasks.**
+
+# SQLCipher: la capa Java encuentra la librería nativa y los métodos JNI por
+# nombre. El AAR trae sus propias reglas de consumidor; se repiten acá para que
+# un cambio de empaquetado no las pierda.
+-keep,includedescriptorclasses class net.zetetic.database.** { *; }
+-keepclasseswithmembernames class net.zetetic.database.** {
+    native <methods>;
+}

@@ -13,6 +13,7 @@ import dev.tubolsillo.app.domain.ai.CsvColumnMapping
 import dev.tubolsillo.app.domain.ai.CsvMappingParser
 import dev.tubolsillo.app.domain.ai.SearchFilter
 import dev.tubolsillo.app.domain.ai.SearchQueryParser
+import kotlinx.coroutines.CancellationException
 
 /**
  * Lector y asistente con Gemini Nano (AICore).
@@ -42,7 +43,8 @@ class NanoCaptureAnalyzer : CaptureAnalyzer {
                 FeatureStatus.DOWNLOADING -> AnalyzerAvailability.DOWNLOADING
                 else -> AnalyzerAvailability.UNAVAILABLE
             }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            rethrowIfCancellation(e)
             detail = e.javaClass.simpleName + ": " + (e.message ?: "sin mensaje")
             android.util.Log.w("NanoAnalyzer", "checkStatus falló", e)
             AnalyzerAvailability.UNAVAILABLE
@@ -76,9 +78,9 @@ class NanoCaptureAnalyzer : CaptureAnalyzer {
     override suspend fun analyze(rawText: String, categories: List<String>): CaptureReading? = try {
         val response = model().generateContent(AiPrompts.capture(rawText, categories))
         val text = response.candidates.firstOrNull()?.text
-        android.util.Log.d("NanoAnalyzer", "captura: " + (text ?: "null").take(600))
         if (text.isNullOrBlank()) null else AiResponseParser.reading(text)
-    } catch (e: Exception) {
+    } catch (e: Throwable) {
+        rethrowIfCancellation(e)
         android.util.Log.w("NanoAnalyzer", "analyze falló: " + e.javaClass.simpleName + ": " + e.message, e)
         null
     }
@@ -86,9 +88,9 @@ class NanoCaptureAnalyzer : CaptureAnalyzer {
     override suspend fun interpretEntry(text: String): CaptureReading? = try {
         val response = model().generateContent(AiPrompts.entry(text))
         val raw = response.candidates.firstOrNull()?.text
-        android.util.Log.d("NanoAnalyzer", "alta natural: " + (raw ?: "null").take(600))
         if (raw.isNullOrBlank()) null else AiResponseParser.reading(raw)
-    } catch (e: Exception) {
+    } catch (e: Throwable) {
+        rethrowIfCancellation(e)
         android.util.Log.w("NanoAnalyzer", "interpretEntry falló", e)
         null
     }
@@ -96,7 +98,8 @@ class NanoCaptureAnalyzer : CaptureAnalyzer {
     override suspend fun summarize(instructions: String): String? = try {
         val response = model().generateContent(instructions)
         response.candidates.firstOrNull()?.text?.trim()?.takeIf { it.isNotBlank() }
-    } catch (e: Exception) {
+    } catch (e: Throwable) {
+        rethrowIfCancellation(e)
         android.util.Log.w("NanoAnalyzer", "summarize falló", e)
         null
     }
@@ -104,9 +107,9 @@ class NanoCaptureAnalyzer : CaptureAnalyzer {
     override suspend fun parseSearch(text: String, categories: List<String>): SearchFilter? = try {
         val response = model().generateContent(AiPrompts.search(text, categories))
         val raw = response.candidates.firstOrNull()?.text
-        android.util.Log.d("NanoAnalyzer", "búsqueda: " + (raw ?: "null").take(400))
         SearchQueryParser.parse(raw, categories)
-    } catch (e: Exception) {
+    } catch (e: Throwable) {
+        rethrowIfCancellation(e)
         android.util.Log.w("NanoAnalyzer", "parseSearch falló", e)
         null
     }
@@ -120,11 +123,11 @@ class NanoCaptureAnalyzer : CaptureAnalyzer {
         } else {
             val response = model().generateContent(AiPrompts.classify(descriptions, categories))
             val raw = response.candidates.firstOrNull()?.text
-            android.util.Log.d("NanoAnalyzer", "clasificación: " + (raw ?: "null").take(400))
             val map = dev.tubolsillo.app.domain.ai.ClassificationParser.parse(raw, descriptions.size, categories)
             List(descriptions.size) { map[it] }
         }
-    } catch (e: Exception) {
+    } catch (e: Throwable) {
+        rethrowIfCancellation(e)
         android.util.Log.w("NanoAnalyzer", "classifyBatch falló", e)
         List(descriptions.size) { null }
     }
@@ -135,10 +138,14 @@ class NanoCaptureAnalyzer : CaptureAnalyzer {
     ): CsvColumnMapping? = try {
         val response = model().generateContent(AiPrompts.csvMapping(header, sampleRows))
         val raw = response.candidates.firstOrNull()?.text
-        android.util.Log.d("NanoAnalyzer", "csv: " + (raw ?: "null").take(300))
         CsvMappingParser.parse(raw, header.size)
-    } catch (e: Exception) {
+    } catch (e: Throwable) {
+        rethrowIfCancellation(e)
         android.util.Log.w("NanoAnalyzer", "mapCsvColumns falló", e)
         null
+    }
+
+    private fun rethrowIfCancellation(e: Throwable) {
+        if (e is CancellationException) throw e
     }
 }

@@ -5,7 +5,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -13,6 +15,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -20,20 +23,28 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.tubolsillo.app.core.db.entity.SubscriptionEntity
-import dev.tubolsillo.app.core.money.MoneyFormatter
+import dev.tubolsillo.app.core.money.AmountValidation
 import dev.tubolsillo.app.core.time.nowMillis
 import dev.tubolsillo.app.domain.model.SubscriptionDates
+import dev.tubolsillo.app.ui.components.AmountField
 import dev.tubolsillo.app.ui.components.ConfirmDeleteDialog
+import dev.tubolsillo.app.ui.components.EmptyState
 import dev.tubolsillo.app.ui.components.GroupFooter
 import dev.tubolsillo.app.ui.components.GroupSeparator
 import dev.tubolsillo.app.ui.components.GroupedGroup
 import dev.tubolsillo.app.ui.components.HeaderAction
 import dev.tubolsillo.app.ui.components.IOSScreen
+import dev.tubolsillo.app.ui.components.LocalSnackbar
+import dev.tubolsillo.app.ui.components.MoneyText
 import dev.tubolsillo.app.ui.components.formatDate
 import dev.tubolsillo.app.ui.theme.TubolsilloColors
+import dev.tubolsillo.app.ui.theme.TubolsilloShapes
 import org.koin.compose.viewmodel.koinViewModel
 
 /**
@@ -52,6 +63,14 @@ fun SubscriptionsScreen(
     var creating by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<SubscriptionEntity?>(null) }
     val now = remember { nowMillis() }
+    val snackbar = LocalSnackbar.current
+
+    LaunchedEffect(message) {
+        message?.let { text ->
+            snackbar?.show(text)
+            viewModel.clearMessage()
+        }
+    }
 
     IOSScreen(
         title = "Suscripciones",
@@ -60,13 +79,16 @@ fun SubscriptionsScreen(
     ) {
         item(key = "intro") {
             GroupFooter(
-                "Las que pagás todos los meses: Netflix, el gym, el hosting. " +
+                "Las que pagas todos los meses: Netflix, el gym, el hosting. " +
                     "La app te recuerda cuánto y qué día se cobran."
             )
         }
         if (items.isEmpty()) {
             item(key = "empty") {
-                GroupFooter("Aún no anotaste ninguna. Toca «Nueva» arriba.")
+                EmptyState(
+                    title = "Sin suscripciones",
+                    text = "Aún no anotaste ninguna. Toca «Nueva» arriba.",
+                )
             }
         } else {
             item(key = "list") {
@@ -92,8 +114,9 @@ fun SubscriptionsScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            Text(
-                                text = MoneyFormatter.formatMinor(item.amountMinor, item.currency),
+                            MoneyText(
+                                amountMinor = item.amountMinor,
+                                currency = item.currency,
                                 style = MaterialTheme.typography.bodyLarge.copy(
                                     fontWeight = FontWeight.SemiBold,
                                 ),
@@ -102,9 +125,6 @@ fun SubscriptionsScreen(
                     }
                 }
             }
-        }
-        message?.let { text ->
-            item(key = "msg") { GroupFooter(text) }
         }
     }
 
@@ -133,6 +153,11 @@ fun SubscriptionsScreen(
             onConfirm = {
                 viewModel.delete(item.id)
                 deleting = null
+                editing = null
+                snackbar?.show(
+                    message = "Suscripción «${item.name}» eliminada",
+                    actionLabel = "Deshacer",
+                ) { viewModel.restore(item.id) }
             },
             onDismiss = { deleting = null },
         )
@@ -158,6 +183,8 @@ private fun SubscriptionDialog(
     }
     var day by remember { mutableStateOf(initial?.dayOfMonth?.toString() ?: "") }
     var currency by remember { mutableStateOf(initial?.currency ?: "VES") }
+    val dayError = AmountValidation.dayOfMonthError(day)
+    val amountValid = AmountValidation.parsePositive(amount, currency) != null
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -171,19 +198,24 @@ private fun SubscriptionDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                OutlinedTextField(
+                AmountField(
                     value = amount,
                     onValueChange = { amount = it },
-                    label = { Text("Precio (" + currency + ")") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    label = "Precio (" + currency + ")",
+                    currencyCode = currency,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("VES", "USD").forEach { code ->
                         val selected = currency == code
                         Surface(
-                            onClick = { currency = code },
-                            shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .selectable(
+                                    selected = selected,
+                                    role = Role.RadioButton,
+                                    onClick = { currency = code },
+                                ),
+                            shape = TubolsilloShapes.chip,
                             color = if (selected) MaterialTheme.colorScheme.primary
                             else TubolsilloColors.tileFill,
                         ) {
@@ -192,17 +224,19 @@ private fun SubscriptionDialog(
                                 style = MaterialTheme.typography.labelLarge,
                                 color = if (selected) MaterialTheme.colorScheme.onPrimary
                                 else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
                             )
                         }
                     }
                 }
-                OutlinedTextField(
+                AmountField(
                     value = day,
                     onValueChange = { value -> day = value.filter { it.isDigit() }.take(2) },
-                    label = { Text("Día del cobro (1-31)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    label = "Día del cobro (1-31)",
+                    keyboardType = KeyboardType.Number,
+                    imeAction = ImeAction.Done,
+                    isError = day.isNotBlank() && dayError != null,
+                    supportingText = if (day.isNotBlank()) dayError else null,
                 )
                 if (onDelete != null) {
                     TextButton(onClick = onDelete) {
@@ -212,7 +246,10 @@ private fun SubscriptionDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSave(initial?.id, name, amount, currency, day) }) {
+            TextButton(
+                enabled = name.isNotBlank() && amountValid && dayError == null,
+                onClick = { onSave(initial?.id, name, amount, currency, day) },
+            ) {
                 Text("Guardar")
             }
         },

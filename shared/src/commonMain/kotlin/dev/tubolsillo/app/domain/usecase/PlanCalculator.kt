@@ -93,6 +93,7 @@ class PlanCalculator(
         for (tx in transactions) {
             if (tx.amountMinor == 0L) continue
             if (TransactionCategory.fromKey(tx.category) == TransactionCategory.TRANSFER) continue
+            if (TransactionCategory.fromKey(tx.category) == TransactionCategory.LOAN) continue
             // La dirección la da el signo del monto nativo, que es el
             // autoritativo; el equivalente en USD solo aporta la magnitud.
             val usd = kotlin.math.abs(usdOf(tx, rates))
@@ -133,7 +134,8 @@ class PlanCalculator(
         val pool = transactions.filter { tx ->
             tx.amountMinor != 0L &&
                 tx.id !in alreadyLinked &&
-                TransactionCategory.fromKey(tx.category) != TransactionCategory.TRANSFER
+                TransactionCategory.fromKey(tx.category) != TransactionCategory.TRANSFER &&
+                TransactionCategory.fromKey(tx.category) != TransactionCategory.LOAN
         }
         if (pool.isEmpty()) return emptyMap()
 

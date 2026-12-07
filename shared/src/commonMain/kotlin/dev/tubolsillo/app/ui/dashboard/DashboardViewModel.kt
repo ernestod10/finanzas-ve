@@ -13,12 +13,17 @@ import dev.tubolsillo.app.domain.model.AccountKind
 import dev.tubolsillo.app.domain.model.Institution
 import dev.tubolsillo.app.domain.model.PlanMonthData
 import dev.tubolsillo.app.domain.model.TransactionCategory
+import dev.tubolsillo.app.domain.usecase.CreateCasheaPurchase
+import dev.tubolsillo.app.domain.usecase.CreateTransfer
 import dev.tubolsillo.app.domain.usecase.RateProvider
 import dev.tubolsillo.app.domain.usecase.RuleEngine
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -31,7 +36,8 @@ class DashboardViewModel(
     private val rateProvider: RateProvider,
     private val categoryRepository: dev.tubolsillo.app.domain.repo.CategoryRepository,
     private val planRepository: PlanRepository,
-    private val installmentDao: dev.tubolsillo.app.core.db.dao.InstallmentDao,
+    private val createCasheaPurchase: CreateCasheaPurchase,
+    private val createTransfer: CreateTransfer,
     statsRepository: dev.tubolsillo.app.domain.repo.StatsRepository,
     private val periodState: dev.tubolsillo.app.ui.period.PeriodState,
     settings: dev.tubolsillo.app.domain.repo.SettingsRepository,
@@ -111,7 +117,7 @@ class DashboardViewModel(
                 val top = data.expenseByCategory.take(3)
                     .joinToString(", ") { it.name + " " + dev.tubolsillo.app.core.money.MoneyFormatter.formatUsd(it.amountUsd) }
                 val prompt = buildString {
-                    append("Redactá un resumen financiero breve (máximo 3 frases) en español claro y directo, ")
+                    append("Redacta un resumen financiero breve (máximo 3 frases) en español claro y directo, ")
                     append("sin consejos genéricos ni emojis. ")
                     append("Mes: ").append(dev.tubolsillo.app.ui.components.monthLabel(month.value)).append(". ")
                     append("Ingresos reales: ")
@@ -148,7 +154,25 @@ class DashboardViewModel(
     val ratesSnapshot: StateFlow<dev.tubolsillo.app.domain.repo.RatesSnapshot?> =
         settings.ratesSnapshot
 
-    val dashboard: StateFlow<DashboardData?> = dashboardRepository.dashboardState
+    /** Dispara una nueva suscripción al dashboard tras un fallo de lectura. */
+    private val dashboardReloads = kotlinx.coroutines.flow.MutableStateFlow(0)
+
+    private val _dashboardError = kotlinx.coroutines.flow.MutableStateFlow(false)
+
+    /** Error real del flujo del dashboard (no un timeout heurístico). */
+    val dashboardError: StateFlow<Boolean> = _dashboardError
+
+    val dashboard: StateFlow<DashboardData?> = dashboardReloads
+        .flatMapLatest {
+            dashboardRepository.observeDashboard()
+                .map<DashboardData, DashboardData?> { it }
+                .onEach { _dashboardError.value = false }
+        }
+        .safeStateIn(tag = "dashboard", initial = null) { _dashboardError.value = true }
+
+    fun retryDashboard() {
+        dashboardReloads.value += 1
+    }
 
     /** Mes compartido con Estadísticas: cambiar el período aquí lo cambia allá. */
     val month: StateFlow<String> = periodState.month
@@ -163,13 +187,28 @@ class DashboardViewModel(
     val planSummary: StateFlow<PlanMonthData?> =
         periodState.month
             .flatMapLatest { planRepository.observeMonth(it) }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+            .safeStateIn(tag = "planSummary", initial = null)
 
     /** Métricas, serie de saldo y reparto de gasto del período elegido. */
     val stats: StateFlow<dev.tubolsillo.app.domain.repo.StatsData?> =
         periodState.month
             .flatMapLatest { statsRepository.observeMonth(it) }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+            .safeStateIn(tag = "stats", initial = null)
+
+    /**
+     * Igual que `stateIn(WhileSubscribed)`, pero un fallo del flujo deja el
+     * último valor inicial y queda registrado sin volcar montos ni movimientos.
+     */
+    private fun <T> Flow<T>.safeStateIn(
+        tag: String,
+        initial: T,
+        onError: (Throwable) -> Unit = {},
+    ): StateFlow<T> = catch { error ->
+        println("DashboardViewModel: fallo en $tag: " +
+            error::class.simpleName + ": " + error.message)
+        onError(error)
+        emit(initial)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initial)
 
     fun previousMonth() {
         periodState.shift(-1)
@@ -232,14 +271,13 @@ class DashboardViewModel(
         description: String,
         category: TransactionCategory,
         userCategoryId: Long? = null,
-        casheaInstallmentMinor: Long? = null,
         occurredAt: Long = dev.tubolsillo.app.core.time.nowMillis(),
     ) {
         viewModelScope.launch {
             saveManualTransaction(
                 accountId = accountId, amountMinor = amountMinor, currencyCode = currencyCode,
                 description = description, category = category, userCategoryId = userCategoryId,
-                casheaInstallmentMinor = casheaInstallmentMinor, occurredAt = occurredAt,
+                occurredAt = occurredAt,
             )
         }
     }
@@ -252,7 +290,6 @@ class DashboardViewModel(
         description: String,
         category: TransactionCategory,
         userCategoryId: Long? = null,
-        casheaInstallmentMinor: Long? = null,
         occurredAt: Long = dev.tubolsillo.app.core.time.nowMillis(),
     ) {
             val now = occurredAt
@@ -274,25 +311,58 @@ class DashboardViewModel(
             if (userCategoryId != null) {
                 transactionRepository.setUserCategory(txId, userCategoryId, learnMerchant = true)
             }
-            // Compra de Cashea: el monto recibido es el TOTAL. Se reparte en 3
-            // cuotas de total/3 cada 15 días y se guardan como cuotas pendientes
-            // (antes se creaban 3 líneas del plan por el total: 3× el gasto).
-            if (casheaInstallmentMinor != null && casheaInstallmentMinor > 0L) {
-                val dayMs = 86_400_000L
-                val perInstallment = casheaInstallmentMinor / 3
-                val remainder = casheaInstallmentMinor - perInstallment * 3
-                for (i in 1..3) {
-                    installmentDao.insert(
-                        dev.tubolsillo.app.core.db.entity.InstallmentEntity(
-                            accountId = accountId,
-                            dueAt = now + (i * 15L * dayMs),
-                            amountMinor = perInstallment + if (i == 3) remainder else 0L,
-                            currency = currencyCode,
-                            status = "PENDING",
-                        )
-                    )
-                }
-            }
+    }
+
+    /**
+     * Compra en una línea BNPL (Cashea): mismo criterio que la pantalla de
+     * Créditos, un solo gasto por el total y las cuotas como desglose.
+     */
+    suspend fun saveCasheaPurchase(
+        accountId: Long,
+        totalMinor: Long,
+        installmentsCount: Int,
+        currencyCode: String,
+        description: String,
+        category: TransactionCategory,
+        userCategoryId: Long? = null,
+        occurredAt: Long = dev.tubolsillo.app.core.time.nowMillis(),
+    ) {
+        createCasheaPurchase.execute(
+            CreateCasheaPurchase.Request(
+                totalMinor = totalMinor,
+                installmentsCount = installmentsCount,
+                occurredAt = occurredAt,
+                description = description,
+                category = category,
+                userCategoryId = userCategoryId,
+                inputCurrency = currencyCode,
+                casheaAccountId = accountId,
+            )
+        )
+    }
+
+    /**
+     * Transferencia entre cuentas propias: dos patas TRANSFER enlazadas que
+     * mueven saldos sin contar como ingreso ni gasto.
+     */
+    suspend fun saveTransfer(
+        fromAccountId: Long,
+        toAccountId: Long,
+        amountOutMinor: Long,
+        amountInMinor: Long?,
+        occurredAt: Long = dev.tubolsillo.app.core.time.nowMillis(),
+        description: String? = null,
+    ) {
+        createTransfer.execute(
+            CreateTransfer.Request(
+                fromAccountId = fromAccountId,
+                toAccountId = toAccountId,
+                amountOutMinor = amountOutMinor,
+                amountInMinor = amountInMinor,
+                occurredAt = occurredAt,
+                description = description,
+            )
+        )
     }
 
     fun togglePlanLinePaid(line: dev.tubolsillo.app.domain.model.PlanLineView) {
@@ -322,12 +392,6 @@ class DashboardViewModel(
     fun updateTransactionDetails(transactionId: Long, description: String, amountMinor: Long, currencyCode: String) {
         viewModelScope.launch {
             transactionRepository.updateDetails(transactionId, description, amountMinor, currencyCode)
-        }
-    }
-
-    fun deleteTransaction(transactionId: Long) {
-        viewModelScope.launch {
-            transactionRepository.delete(transactionId)
         }
     }
 }

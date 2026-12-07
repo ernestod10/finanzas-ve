@@ -40,6 +40,24 @@ fun formatDate(epochMs: Long): String {
 fun currentEpochDays(): Long =
     Clock.System.now().toLocalDateTime(cachedZone).date.toEpochDays()
 
+/** Tiempo relativo breve: "hace 5 minutos", "hace 2 días" o la fecha si es viejo. */
+fun relativeTime(epochMs: Long, nowMs: Long = Clock.System.now().toEpochMilliseconds()): String {
+    val minutes = ((nowMs - epochMs).coerceAtLeast(0L)) / 60_000L
+    return when {
+        minutes < 1 -> "hace menos de un minuto"
+        minutes < 60 -> "hace $minutes " + if (minutes == 1L) "minuto" else "minutos"
+        minutes < 24 * 60 -> {
+            val hours = minutes / 60
+            "hace $hours " + if (hours == 1L) "hora" else "horas"
+        }
+        minutes < 30L * 24 * 60 -> {
+            val days = minutes / (24 * 60)
+            "hace $days " + if (days == 1L) "día" else "días"
+        }
+        else -> "el " + formatDate(epochMs)
+    }
+}
+
 /** Etiqueta de agrupación por día: "Hoy", "Ayer", "5 sep". */
 fun dayLabel(epochMs: Long, todayEpochDays: Long = currentEpochDays()): String {
     val date = kotlinx.datetime.Instant.fromEpochMilliseconds(epochMs).toLocalDateTime(cachedZone).date
@@ -63,6 +81,34 @@ fun monthLabel(monthKey: String): String {
 fun dayMonthLabel(epochMs: Long): String {
     val date = kotlinx.datetime.Instant.fromEpochMilliseconds(epochMs).toLocalDateTime(cachedZone).date
     return "${date.dayOfMonth} ${monthShort(date.monthNumber)}"
+}
+
+/** "28 oct" a partir de una fecha de calendario (sin pasar por epoch). */
+fun dayMonthLabel(date: kotlinx.datetime.LocalDate): String =
+    "${date.dayOfMonth} ${monthShort(date.monthNumber)}"
+
+/**
+ * Fecha efectiva de una tasa: "actualizada hoy 9:02", "actualizada ayer 18:40"
+ * o "última conocida hace 2 días". Con [stale] se marca explícitamente.
+ */
+fun rateAsOfLabel(
+    epochMs: Long,
+    stale: Boolean = false,
+    fromCache: Boolean = false,
+    nowMs: Long = Clock.System.now().toEpochMilliseconds(),
+): String {
+    if (epochMs <= 0L) return "sin fecha"
+    val relative = relativeTime(epochMs, nowMs)
+    return when {
+        stale -> "última conocida $relative (desactualizada)"
+        fromCache -> "última conocida $relative"
+        else -> {
+            val at = kotlinx.datetime.Instant.fromEpochMilliseconds(epochMs).toLocalDateTime(cachedZone).date
+            val today = kotlinx.datetime.Instant.fromEpochMilliseconds(nowMs).toLocalDateTime(cachedZone).date
+            if (at == today) "actualizada hoy " + formatTime(epochMs)
+            else "actualizada $relative"
+        }
+    }
 }
 
 /** Saludo según la hora local, sin inventar un nombre de usuario. */

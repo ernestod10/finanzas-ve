@@ -2,13 +2,20 @@ package dev.tubolsillo.app.ai
 
 import android.app.ActivityManager
 import android.content.Context
+import android.os.Build
+import androidx.annotation.RequiresApi
 import dev.tubolsillo.app.domain.ai.LocalModel
 import dev.tubolsillo.app.domain.ai.LocalModelCatalog
+import dev.tubolsillo.app.domain.ai.LocalModelCrashGuard
 import dev.tubolsillo.app.domain.ai.LocalModelManager
+import dev.tubolsillo.app.domain.ai.LocalModelSafety
 import dev.tubolsillo.app.domain.ai.LocalModelStatus
+import dev.tubolsillo.app.domain.ai.ProcessExit
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
@@ -21,6 +28,8 @@ class AndroidLocalModelManager(
 ) : LocalModelManager {
 
     private val prefs = context.getSharedPreferences("local_model", Context.MODE_PRIVATE)
+    /** Distingue el marcador que dejó este proceso del de una sesión anterior. */
+    private val sessionId = java.util.UUID.randomUUID().toString()
     private val _state = MutableStateFlow(readState())
     override val state: StateFlow<LocalModelStatus> = _state.asStateFlow()
 
@@ -32,8 +41,99 @@ class AndroidLocalModelManager(
         ?.let(::File)
         ?.takeIf { it.isFile && it.length() > MIN_BYTES }
 
-    override suspend fun refresh() {
+    /** El modelo local quedó desactivado tras cerrar la app. */
+    fun isDisabled(): Boolean = prefs.getBoolean(KEY_DISABLED, false)
+
+    fun disabledReason(): String? = prefs.getString(KEY_DISABLED_REASON, null)
+
+    /**
+     * Marca que una carga o generación está en curso. Se usa `commit()` a
+     * propósito: si el motor aborta el proceso, el marcador tiene que quedar en
+     * disco para detectarlo en el siguiente arranque.
+     */
+    fun markInFlight(operation: String) {
+        prefs.edit()
+            .putBoolean(KEY_IN_FLIGHT, true)
+            .putString(KEY_IN_FLIGHT_SESSION, sessionId)
+            .putString(KEY_IN_FLIGHT_MODEL, prefs.getString(KEY_ID, null))
+            .putString(KEY_IN_FLIGHT_OP, operation)
+            .putLong(KEY_IN_FLIGHT_AT, System.currentTimeMillis())
+            .commit()
+    }
+
+    fun clearInFlight() {
+        if (!prefs.getBoolean(KEY_IN_FLIGHT, false)) return
+        prefs.edit()
+            .putBoolean(KEY_IN_FLIGHT, false)
+            .remove(KEY_IN_FLIGHT_SESSION)
+            .remove(KEY_IN_FLIGHT_MODEL)
+            .remove(KEY_IN_FLIGHT_OP)
+            .remove(KEY_IN_FLIGHT_AT)
+            .commit()
+    }
+
+    /**
+     * Si la sesión anterior murió durante una inferencia, desactiva el modelo
+     * local (sin borrarlo) para que la app no entre en un bucle de cierres.
+     * Es barato cuando no hay marcador: no consulta el historial del sistema.
+     */
+    fun recoverFromCrashIfNeeded() {
+        val wasInFlight = prefs.getBoolean(KEY_IN_FLIGHT, false)
+        if (!wasInFlight) return
+        // Si el marcador lo escribió este mismo proceso, la operación sigue
+        // viva: no es una sesión que murió y no hay que tocarla.
+        if (prefs.getString(KEY_IN_FLIGHT_SESSION, null) == sessionId) return
+        val inFlightAt = prefs.getLong(KEY_IN_FLIGHT_AT, 0L)
+        // getHistoricalProcessExitReasons exige Android 11 (API 30).
+        val exitsAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+        val exits = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) readExits() else emptyList()
+        val disable = LocalModelCrashGuard.shouldDisable(
+            wasInFlight = wasInFlight,
+            inFlightAtMillis = inFlightAt,
+            exits = exits,
+            exitsAvailable = exitsAvailable,
+        )
+        if (disable) {
+            val memory = exits.any {
+                it.occurredAtMillis >= inFlightAt && LocalModelCrashGuard.isMemoryReason(it.reason)
+            }
+            val failures = prefs.getInt(KEY_FAILURES, 0) + 1
+            prefs.edit()
+                .putBoolean(KEY_DISABLED, true)
+                .putInt(KEY_FAILURES, failures)
+                .putString(KEY_DISABLED_REASON, if (memory) "falta de memoria" else "error del motor")
+                .apply()
+        }
+        prefs.edit()
+            .putBoolean(KEY_IN_FLIGHT, false)
+            .remove(KEY_IN_FLIGHT_SESSION)
+            .remove(KEY_IN_FLIGHT_MODEL)
+            .remove(KEY_IN_FLIGHT_OP)
+            .remove(KEY_IN_FLIGHT_AT)
+            .commit()
         _state.value = readState()
+    }
+
+    /** Memoria que ve el sistema ahora mismo, para decidir si cargar el motor. */
+    fun memoryInfo(): ActivityManager.MemoryInfo? {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return null
+        return ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun readExits(): List<ProcessExit> {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return emptyList()
+        return runCatching {
+            am.getHistoricalProcessExitReasons(context.packageName, 0, 0)
+                .map { ProcessExit(it.reason, it.timestamp) }
+        }.getOrDefault(emptyList())
+    }
+
+    override suspend fun refresh() {
+        withContext(Dispatchers.IO) {
+            recoverFromCrashIfNeeded()
+            _state.value = readState()
+        }
     }
 
     override suspend fun installFromFile(path: String, modelId: String?): Result<Unit> = runCatching {
@@ -41,9 +141,13 @@ class AndroidLocalModelManager(
         require(file.isFile) { "El archivo no existe" }
         require(file.length() > MIN_BYTES) { "El archivo no parece un modelo (menos de 50 MB)" }
         val id = modelId ?: guessModelId(file.name)
+        // Un modelo nuevo puede ser más chico: se vuelve a confiar en el local.
         prefs.edit()
             .putString(KEY_PATH, file.absolutePath)
             .putString(KEY_ID, id)
+            .putBoolean(KEY_DISABLED, false)
+            .putInt(KEY_FAILURES, 0)
+            .remove(KEY_DISABLED_REASON)
             .apply()
         _state.value = readState()
     }
@@ -105,8 +209,28 @@ class AndroidLocalModelManager(
     }
 
     override suspend fun remove() {
-        prefs.edit().remove(KEY_PATH).remove(KEY_ID).apply()
+        prefs.edit()
+            .remove(KEY_PATH)
+            .remove(KEY_ID)
+            .remove(KEY_DISABLED)
+            .remove(KEY_DISABLED_REASON)
+            .remove(KEY_FAILURES)
+            .remove(KEY_IN_FLIGHT)
+            .remove(KEY_IN_FLIGHT_SESSION)
+            .remove(KEY_IN_FLIGHT_MODEL)
+            .remove(KEY_IN_FLIGHT_OP)
+            .remove(KEY_IN_FLIGHT_AT)
+            .apply()
         modelsDir().listFiles()?.forEach { it.delete() }
+        _state.value = readState()
+    }
+
+    override suspend fun reenableLocalModel() {
+        // No se resetea el contador de fallos: sirve para contar dos cierres.
+        prefs.edit()
+            .putBoolean(KEY_DISABLED, false)
+            .remove(KEY_DISABLED_REASON)
+            .apply()
         _state.value = readState()
     }
 
@@ -125,6 +249,9 @@ class AndroidLocalModelManager(
             recommended = LocalModelCatalog.recommend(ram),
             installedModel = model,
             installedSizeMb = (((file?.length() ?: 0L) / (1024 * 1024)).toInt()),
+            localDisabled = prefs.getBoolean(KEY_DISABLED, false),
+            localDisabledReason = prefs.getString(KEY_DISABLED_REASON, null),
+            localFailureCount = prefs.getInt(KEY_FAILURES, 0),
         )
     }
 
@@ -154,6 +281,14 @@ class AndroidLocalModelManager(
     companion object {
         private const val KEY_PATH = "model_path"
         private const val KEY_ID = "model_id"
+        private const val KEY_DISABLED = "disabled"
+        private const val KEY_DISABLED_REASON = "disabled_reason"
+        private const val KEY_FAILURES = "failure_count"
+        private const val KEY_IN_FLIGHT = "in_flight"
+        private const val KEY_IN_FLIGHT_SESSION = "in_flight_session"
+        private const val KEY_IN_FLIGHT_MODEL = "in_flight_model"
+        private const val KEY_IN_FLIGHT_OP = "in_flight_operation"
+        private const val KEY_IN_FLIGHT_AT = "in_flight_at"
 
         /** Por debajo de esto no es un modelo (evita registrar un archivo equivocado). */
         private const val MIN_BYTES = 50L * 1024 * 1024

@@ -19,17 +19,48 @@ interface InstallmentDao {
     @Query("SELECT * FROM installments ORDER BY dueAt")
     fun observeAll(): Flow<List<InstallmentEntity>>
 
+    @Query("SELECT * FROM installments WHERE id = :id")
+    suspend fun getById(id: Long): InstallmentEntity?
+
+    @Query("SELECT * FROM installments WHERE txId = :txId ORDER BY dueAt")
+    suspend fun getByTxId(txId: Long): List<InstallmentEntity>
+
     @Insert
     suspend fun insert(installment: InstallmentEntity): Long
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(installments: List<InstallmentEntity>)
 
+    @Query("SELECT * FROM installments WHERE paymentTxId = :txId")
+    suspend fun getByPaymentTxId(txId: Long): List<InstallmentEntity>
+
+    @Query("UPDATE installments SET status = :status WHERE id = :id")
+    suspend fun updateStatus(id: Long, status: String)
+
+    @Query(
+        "UPDATE installments SET status = :status, paymentTxId = :paymentTxId, " +
+            "paymentKind = :paymentKind, linkedPrevCategory = :linkedPrevCategory WHERE id = :id"
+    )
+    suspend fun updatePayment(
+        id: Long,
+        status: String,
+        paymentTxId: Long?,
+        paymentKind: String?,
+        linkedPrevCategory: String?,
+    )
+
+    @Query(
+        "UPDATE installments SET status = 'PENDING', paymentTxId = NULL, " +
+            "paymentKind = NULL, linkedPrevCategory = NULL WHERE id = :id"
+    )
+    suspend fun clearPayment(id: Long)
+
     @Query("UPDATE installments SET status = 'PAID' WHERE id = :id")
     suspend fun markPaid(id: Long)
 
-    @Query("UPDATE installments SET status = 'PAID' WHERE accountId = :accountId")
-    suspend fun markAllPaid(accountId: Long)
+    @Query("DELETE FROM installments WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
     @Query("SELECT * FROM installments")
     suspend fun getAllForExport(): List<InstallmentEntity>
 }

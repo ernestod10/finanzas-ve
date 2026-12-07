@@ -61,6 +61,9 @@ interface TagDao {
     @Query("DELETE FROM transaction_tags WHERE transactionId = :transactionId AND tagId = :tagId")
     suspend fun unlink(transactionId: Long, tagId: Long)
 
+    @Query("DELETE FROM transaction_tags WHERE transactionId = :transactionId")
+    suspend fun unlinkAll(transactionId: Long)
+
     @Query("SELECT * FROM tags WHERE id IN (SELECT tagId FROM transaction_tags WHERE transactionId = :transactionId)")
     fun observeTagsForTransaction(transactionId: Long): Flow<List<TagEntity>>
 

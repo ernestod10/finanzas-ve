@@ -56,6 +56,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.tubolsillo.app.ui.theme.TubolsilloColors
+import dev.tubolsillo.app.ui.theme.TubolsilloShapes
 
 /** Un destino de la barra inferior. */
 data class BottomBarItem(val label: String, val icon: ImageVector)
@@ -95,7 +96,7 @@ fun AppBottomBar(
         val tour = LocalTourAnchors.current
         Surface(
             color = TubolsilloColors.card,
-            shadowElevation = 10.dp,
+            shadowElevation = 2.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .onGloballyPositioned { coords ->
@@ -105,7 +106,7 @@ fun AppBottomBar(
             Column {
                 HorizontalDivider(
                     thickness = 0.5.dp,
-                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                    color = TubolsilloColors.cardBorder,
                 )
                 Row(
                     modifier = Modifier
@@ -140,14 +141,14 @@ fun AppBottomBar(
                 .onGloballyPositioned { coords ->
                     tour?.fab = coords.boundsInWindow()
                 },
-            shape = RoundedCornerShape(18.dp),
+            shape = TubolsilloShapes.card,
             color = MaterialTheme.colorScheme.primary,
             shadowElevation = 8.dp,
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = if (quickActionsOpen) Icons.Filled.Close else Icons.Filled.Add,
-                    contentDescription = if (quickActionsOpen) "Cerrar" else "Nuevo",
+                    contentDescription = if (quickActionsOpen) "Cerrar" else "Nuevo registro",
                     tint = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.size(26.dp),
                 )
@@ -185,7 +186,7 @@ fun AppBottomBar(
                 // Panel detrás de los círculos: sobre una tarjeta verde de la
                 // pantalla las etiquetas quedaban ilegibles.
                 Surface(
-                    shape = RoundedCornerShape(22.dp),
+                    shape = TubolsilloShapes.sheet,
                     color = TubolsilloColors.card,
                     shadowElevation = 12.dp,
                 ) {
@@ -237,7 +238,7 @@ private fun QuickActionBubble(action: QuickActionItem) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp),
-        modifier = Modifier.width(46.dp),
+        modifier = Modifier.width(48.dp),
     ) {
         Surface(
             onClick = action.onClick,
@@ -245,7 +246,7 @@ private fun QuickActionBubble(action: QuickActionItem) {
             color = TubolsilloColors.card,
             shadowElevation = 4.dp,
             modifier = Modifier
-                .size(44.dp)
+                .size(48.dp)
                 .semantics {
                     role = Role.Button
                     contentDescription = action.label
@@ -284,7 +285,7 @@ private fun BottomBarTab(
 
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(TubolsilloShapes.field)
             .selectable(
                 selected = selected,
                 onClick = onClick,

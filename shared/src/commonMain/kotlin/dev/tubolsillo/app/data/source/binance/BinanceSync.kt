@@ -12,10 +12,13 @@ import dev.tubolsillo.app.domain.model.SourceType
 import dev.tubolsillo.app.domain.model.TransactionCategory
 import dev.tubolsillo.app.domain.model.TxStatus
 import dev.tubolsillo.app.domain.repo.AccountRepository
+import dev.tubolsillo.app.domain.repo.SyncHealthRepository
+import dev.tubolsillo.app.domain.repo.SyncHealthSources
 import dev.tubolsillo.app.domain.usecase.RateProvider
 import dev.tubolsillo.app.domain.model.RateSource
 import io.ktor.client.plugins.ResponseException
 import io.ktor.client.statement.bodyAsText
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -41,6 +44,7 @@ class BinanceSync(
     private val transactionDao: TransactionDao,
     private val rateProvider: RateProvider,
     private val signer: BinanceSigner,
+    private val syncHealth: SyncHealthRepository,
 ) {
 
     private val syncMutex = Mutex()
@@ -57,6 +61,8 @@ class BinanceSync(
             refreshClockOffset()
             api.account(signed(cleanSecret), cleanKey)
             SyncResult()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             SyncResult(error = friendlyError(e))
         }
@@ -66,6 +72,8 @@ class BinanceSync(
         val (apiKey, apiSecret) = secretStore.binanceKeys() ?: return SyncResult(error = "Sin llaves configuradas")
         val cleanKey = apiKey.trim()
         val cleanSecret = apiSecret.trim()
+        val source = SyncHealthSources.BINANCE
+        syncHealth.recordAttempt(source)
         return try {
             refreshClockOffset()
             val info = api.account(signed(cleanSecret), cleanKey)
@@ -89,11 +97,15 @@ class BinanceSync(
             var newTransactions = 0
             try {
                 newTransactions += syncDeposits(cleanKey, cleanSecret)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 println("BinanceSync: syncDeposits omitido (${e.message})")
             }
             try {
                 newTransactions += syncWithdrawals(cleanKey, cleanSecret)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 println("BinanceSync: syncWithdrawals omitido (${e.message})")
             }
@@ -101,19 +113,28 @@ class BinanceSync(
             // falla aislado para no tumbar saldos ni depósitos.
             try {
                 newTransactions += syncP2p(cleanKey, cleanSecret)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 println("BinanceSync: syncP2p omitido (${e.message})")
             }
             try {
                 newTransactions += syncPay(cleanKey, cleanSecret)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 println("BinanceSync: syncPay omitido (${e.message})")
             }
             syncBtcRate()
 
+            syncHealth.recordSuccess(source)
             SyncResult(accountsUpdated = accountsUpdated, newTransactions = newTransactions)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            SyncResult(error = friendlyError(e))
+            val message = friendlyError(e)
+            syncHealth.recordFailure(source, message)
+            SyncResult(error = message)
         }
     }
 
@@ -284,6 +305,8 @@ class BinanceSync(
             if (price > 0) {
                 rateProvider.setRate("BTC", price, RateSource.BINANCE_TICKER)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             // La tasa BTC es best-effort; un fallo no debe tumbar la sync.
         }
@@ -293,6 +316,8 @@ class BinanceSync(
         try {
             val serverTime = api.serverTime()
             clockOffsetMs = serverTime.serverTime - nowMillis()
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             // Sin offset, se usa el reloj local.
         }
@@ -347,7 +372,13 @@ class BinanceSync(
     private suspend fun friendlyError(e: Exception): String {
         println("BinanceSync error: ${e::class.simpleName}: ${e.message}")
         val status = (e as? ResponseException)?.response?.status?.value
-        val detail = runCatching { (e as? ResponseException)?.response?.bodyAsText() }.getOrNull()
+        val detail = try {
+            (e as? ResponseException)?.response?.bodyAsText()
+        } catch (c: CancellationException) {
+            throw c
+        } catch (_: Exception) {
+            null
+        }
         if (detail != null) {
             println("BinanceSync server detail: $detail")
         }

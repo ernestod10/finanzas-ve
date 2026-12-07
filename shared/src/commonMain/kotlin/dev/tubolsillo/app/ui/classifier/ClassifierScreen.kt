@@ -14,7 +14,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -38,6 +37,9 @@ import dev.tubolsillo.app.ui.components.GroupHeader
 import dev.tubolsillo.app.ui.components.GroupSeparator
 import dev.tubolsillo.app.ui.components.GroupedGroup
 import dev.tubolsillo.app.ui.components.IOSScreen
+import dev.tubolsillo.app.ui.components.PrimaryButton
+import dev.tubolsillo.app.ui.components.SecondaryButton
+import dev.tubolsillo.app.ui.theme.TNUM
 import org.koin.compose.viewmodel.koinViewModel
 
 /**
@@ -79,10 +81,17 @@ fun ClassifierScreen(
                         LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
                     }
                     if (pending > 0 && !busy) {
-                        Button(
-                            onClick = { viewModel.scan() },
-                            modifier = Modifier.padding(top = 10.dp),
-                        ) { Text("Proponer categorías") }
+                        if (proposals.isEmpty()) {
+                            PrimaryButton(
+                                onClick = { viewModel.scan() },
+                                modifier = Modifier.padding(top = 10.dp),
+                            ) { Text("Proponer categorías") }
+                        } else {
+                            SecondaryButton(
+                                onClick = { viewModel.scan() },
+                                modifier = Modifier.padding(top = 10.dp),
+                            ) { Text("Proponer categorías") }
+                        }
                     }
                     message?.let { text ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -124,7 +133,7 @@ fun ClassifierScreen(
                                 Text(
                                     text = proposal.categoryName + " · " +
                                         MoneyFormatter.formatMinor(proposal.amountMinor, proposal.currency),
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = TNUM),
                                     color = MaterialTheme.colorScheme.primary,
                                 )
                             }
@@ -144,7 +153,7 @@ fun ClassifierScreen(
                 Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                     TextButton(onClick = { viewModel.discard() }) { Text("Descartar") }
                     Spacer(Modifier.weight(1f))
-                    Button(onClick = { viewModel.apply() }) {
+                    PrimaryButton(onClick = { viewModel.apply() }) {
                         Text("Aplicar " + proposals.size)
                     }
                 }

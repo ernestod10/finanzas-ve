@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material3.Icon
@@ -24,9 +23,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.tubolsillo.app.core.money.AmountCalculation
+import dev.tubolsillo.app.core.money.AmountNormalizer
 import dev.tubolsillo.app.core.money.Currency
+import dev.tubolsillo.app.core.money.MoneyFormatter
 import dev.tubolsillo.app.ui.theme.TNUM
 import dev.tubolsillo.app.ui.theme.TubolsilloColors
+import dev.tubolsillo.app.ui.theme.TubolsilloShapes
 
 /**
  * Teclado numérico propio, como en la referencia: en un monto no hay letras,
@@ -44,11 +46,14 @@ fun AmountKeypad(
     modifier: Modifier = Modifier,
     decimals: Int = 2,
 ) {
-    var calc by remember { mutableStateOf(AmountCalculation(display = value)) }
+    var calc by remember { mutableStateOf(AmountCalculation(display = normalizeInput(value))) }
 
-    // El monto también puede cambiar desde afuera (escáner de factura).
+    // El monto también puede cambiar desde afuera (escáner de factura). Un
+    // "12.5" que llega del modelo se escribe con coma para no confundirlo con
+    // un separador de miles al seguir tecleando.
     LaunchedEffect(value) {
-        if (value != calc.display) calc = AmountCalculation(display = value)
+        val normalized = normalizeInput(value)
+        if (normalized != calc.display) calc = AmountCalculation(display = normalized)
     }
 
     fun emit(next: AmountCalculation) {
@@ -107,7 +112,7 @@ private fun KeypadKey(
         modifier = modifier
             .height(50.dp)
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(12.dp),
+        shape = TubolsilloShapes.tile,
         color = if (accent) {
             MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
         } else {
@@ -147,15 +152,8 @@ fun AmountDisplay(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        // "109243" (lo que se escribe) → "109.243" (lo que se lee).
-        val shown = text.ifBlank { "0" } + if (text.endsWith(",")) "00" else ""
-        val grouped = shown.substringBefore(',').let { whole ->
-            val digits = whole.filter { it.isDigit() }
-            if (digits.length <= 3) whole else digits.reversed().chunked(3)
-                .joinToString(".").reversed()
-        } + shown.substringAfter(',', "").let { if (it.isEmpty()) "" else ",$it" }
         Text(
-            text = grouped,
+            text = amountDisplayText(text, currencyCode),
             style = MaterialTheme.typography.displayLarge.copy(
                 fontWeight = FontWeight.Bold,
                 fontFeatureSettings = TNUM,
@@ -170,3 +168,19 @@ fun AmountDisplay(
         )
     }
 }
+
+/**
+ * El monto que se está escribiendo, ya normalizado: "12.5" y "12,5" se leen
+ * como 12,50, y "1.234,5" como 1.234,50. Mientras no haya un número válido se
+ * devuelve el texto tal cual (por ejemplo, vacío o a medio escribir).
+ */
+fun amountDisplayText(text: String, currencyCode: String): String {
+    if (text.isBlank()) return "0"
+    val currency = Currency.of(currencyCode)
+    val minor = AmountNormalizer.parseMinor(text, currency) ?: return text
+    return MoneyFormatter.formatMinor(minor, currency, withSymbol = false)
+}
+
+/** "12.5" → "12,5"; un texto con coma o sin punto se deja igual. */
+private fun normalizeInput(value: String): String =
+    if (value.contains(',') || !value.contains('.')) value else value.replace('.', ',')

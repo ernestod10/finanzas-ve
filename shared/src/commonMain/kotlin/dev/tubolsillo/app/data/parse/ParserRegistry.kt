@@ -51,7 +51,7 @@ class ParserRegistry(
         Institution.BANCARIBE -> listOf("bancaribe", "mi conexion bancaribe")
         Institution.BNC -> listOf("bnc ", "banco nacional de credito", "bncenlinea")
         Institution.BDV -> listOf("banco de venezuela", "bdvenlinea", "bdv")
-        Institution.CASHEA -> listOf("cashea", "cuota", "quincena")
+        Institution.CASHEA -> listOf("cashea")
         Institution.BINANCE -> listOf("binance")
         // El resto se detecta por sender/package o mapeo manual (pantalla de apps).
         else -> null

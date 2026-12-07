@@ -1,5 +1,7 @@
 package dev.tubolsillo.app.domain.usecase
 
+import dev.tubolsillo.app.core.platform.NoOpWidgetUpdater
+import dev.tubolsillo.app.core.platform.WidgetUpdater
 import dev.tubolsillo.app.core.time.nowMillis
 
 import dev.tubolsillo.app.core.db.dao.CaptureEventDao
@@ -14,6 +16,7 @@ import dev.tubolsillo.app.domain.model.Institution
 import dev.tubolsillo.app.domain.model.ParseStatus
 import dev.tubolsillo.app.domain.model.ParsedTransaction
 import dev.tubolsillo.app.domain.model.SourceType
+import dev.tubolsillo.app.domain.model.TransactionCategory
 import dev.tubolsillo.app.domain.model.TxStatus
 import dev.tubolsillo.app.domain.repo.AccountRepository
 import kotlinx.coroutines.Dispatchers
@@ -39,6 +42,9 @@ class CapturePipeline(
     private val notifier: CaptureNotifier,
     private val rateProvider: RateProvider,
     private val usdEquivalence: UsdEquivalence,
+    private val casheaPaymentLinker: LinkCapturedCasheaPayment,
+    private val budgetAlertMonitor: BudgetAlertMonitor,
+    private val widgetUpdater: WidgetUpdater = NoOpWidgetUpdater,
 ) {
 
     suspend fun ingest(
@@ -103,6 +109,7 @@ class CapturePipeline(
                 parsed.balanceMinor?.let { balance ->
                     applyBalance(parsed, balance)
                 }
+                runCatching { widgetUpdater.refresh() }
                 captureEventDao.update(
                     captureEventDao.getById(eventId)!!.copy(
                         institution = institution.key,
@@ -176,6 +183,19 @@ class CapturePipeline(
                 }
             }
 
+            // Un pago de Cashea capturado ya es la pata BNPL: si coincide con
+            // una cuota pendiente, se vincula sin crear otra transacción.
+            if (institution == Institution.CASHEA &&
+                parsed.category == TransactionCategory.TRANSFER &&
+                converted > 0L
+            ) {
+                try {
+                    casheaPaymentLinker.link(transactionId)
+                } catch (_: Exception) {
+                    // El vínculo es best-effort; el movimiento ya quedó guardado.
+                }
+            }
+
             // 5b) Matching de transferencias (fuera de la transacción para no
             // bloquear la ingesta si falla el matcher).
             try {
@@ -197,6 +217,11 @@ class CapturePipeline(
 
             // 8) Notificar.
             notifier.notifyCaptured(parsed, transactionId)
+            // La captura puede ser lo último que corra antes de que el proceso
+            // muera: se evalúa el presupuesto sin esperar el debounce. Es
+            // best-effort y no cambia el resultado de la ingesta.
+            runCatching { budgetAlertMonitor.evaluateNow() }
+            runCatching { widgetUpdater.refresh() }
             CaptureOutcome.Parsed(transactionId)
         } catch (e: Exception) {
             captureEventDao.getById(eventId)?.let { event ->

@@ -65,29 +65,40 @@ class AssistantViewModel(
         _messages.value = _messages.value + ChatMessage(fromUser = true, text = question)
         viewModelScope.launch {
             _busy.value = true
-            val categories = categoryRepository.categoriesState.value.map { it.name }
-            // Si el modelo tarda (AICore puede ir lento en frío), a los 8 s se
-            // usa la lectura por reglas: la conversación no se queda colgada.
-            val raw = runCatching {
-                kotlinx.coroutines.withTimeoutOrNull(8_000) {
-                    analyzer.summarize(AiPrompts.assistant(question, todayIso(), categories, history))
-                }
-            }.getOrNull()
-            val intent = chooseIntent(
-                model = AssistantIntentParser.parse(raw, categories),
-                text = question,
-                categories = categories,
-            )
-            val answer = runCatching { engine.answer(intent) }
-                .getOrElse { AssistantAnswer("No pude consultar tus datos. Inténtalo otra vez.") }
-            _messages.value = _messages.value + ChatMessage(
-                fromUser = false,
-                text = answer.text,
-                rows = answer.rows,
-                slices = answer.slices,
-                chartTitle = answer.chartTitle,
-            )
-            _busy.value = false
+            try {
+                val categories = categoryRepository.categoriesState.value.map { it.name }
+                // Si el modelo tarda (AICore puede ir lento en frío), a los 8 s se
+                // usa la lectura por reglas: la conversación no se queda colgada.
+                val raw = runCatching {
+                    kotlinx.coroutines.withTimeoutOrNull(8_000) {
+                        analyzer.summarize(AiPrompts.assistant(question, todayIso(), categories, history))
+                    }
+                }.getOrNull()
+                val intent = chooseIntent(
+                    model = AssistantIntentParser.parse(raw, categories),
+                    text = question,
+                    categories = categories,
+                )
+                val answer = runCatching { engine.answer(intent) }
+                    .getOrElse { AssistantAnswer("No pude consultar tus datos. Inténtalo otra vez.") }
+                _messages.value = _messages.value + ChatMessage(
+                    fromUser = false,
+                    text = answer.text,
+                    rows = answer.rows,
+                    slices = answer.slices,
+                    chartTitle = answer.chartTitle,
+                )
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                // El motor local no puede dejarse "pensando" para siempre.
+                _messages.value = _messages.value + ChatMessage(
+                    fromUser = false,
+                    text = "El asistente no pudo responder. Inténtalo otra vez.",
+                )
+            } finally {
+                _busy.value = false
+            }
         }
     }
 

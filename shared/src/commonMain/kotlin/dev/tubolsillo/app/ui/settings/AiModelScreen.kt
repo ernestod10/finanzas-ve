@@ -48,6 +48,7 @@ fun AiModelScreen(
     val engine by viewModel.engine.collectAsState()
     val busy by viewModel.busy.collectAsState()
     val message by viewModel.message.collectAsState()
+    val detail by viewModel.detail.collectAsState()
     val downloadingId by viewModel.downloadingId.collectAsState()
     val progress by viewModel.progress.collectAsState()
 
@@ -89,6 +90,16 @@ fun AiModelScreen(
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
+                    if (engine == AiEngine.NONE && !local.localDisabled) {
+                        detail?.let { reason ->
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = reason,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                     if (busy) {
                         Spacer(Modifier.height(8.dp))
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
@@ -100,6 +111,29 @@ fun AiModelScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary,
                         )
+                    }
+                }
+            }
+        }
+
+        if (local.localDisabled) {
+            item(key = "local-disabled") {
+                GroupedGroup {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            text = "El modelo local cerró la app la última vez (" +
+                                (local.localDisabledReason ?: "falta de memoria / error del motor") +
+                                "). Lo desactivamos. Prueba un modelo más pequeño o vuelve a activarlo." +
+                                if (local.localFailureCount >= 2) " Ya pasó más de una vez." else "",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                        TextButton(
+                            onClick = viewModel::reenableLocalModel,
+                            enabled = !busy,
+                        ) {
+                            Text("Volver a activar")
+                        }
                     }
                 }
             }

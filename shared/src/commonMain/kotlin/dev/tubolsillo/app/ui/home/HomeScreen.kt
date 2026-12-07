@@ -34,7 +34,6 @@ import androidx.compose.material.icons.filled.Savings
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -44,6 +43,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -60,16 +60,22 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.tubolsillo.app.core.money.MoneyFormatter
 import dev.tubolsillo.app.core.time.nowMillis
 import dev.tubolsillo.app.domain.model.BudgetMonthData
 import dev.tubolsillo.app.domain.model.PlanMonthData
+import dev.tubolsillo.app.domain.repo.AccountRepository
+import dev.tubolsillo.app.domain.repo.RatesRefresher
 import dev.tubolsillo.app.domain.repo.StatsData
 import dev.tubolsillo.app.ui.budget.BudgetViewModel
 import dev.tubolsillo.app.ui.components.AccountTileGrid
+import dev.tubolsillo.app.ui.components.CaptureSetupBanner
 import dev.tubolsillo.app.ui.components.CardAction
 import dev.tubolsillo.app.ui.components.CardHeader
+import dev.tubolsillo.app.ui.components.EmptyState
+import dev.tubolsillo.app.ui.components.LocalSnackbar
 import dev.tubolsillo.app.ui.components.MetricCard
 import dev.tubolsillo.app.ui.components.PeriodSelector
 import dev.tubolsillo.app.ui.components.SectionHeader
@@ -84,6 +90,7 @@ import dev.tubolsillo.app.ui.dashboard.AddAccountDialog
 import dev.tubolsillo.app.ui.dashboard.DashboardViewModel
 import dev.tubolsillo.app.ui.theme.TNUM
 import dev.tubolsillo.app.ui.theme.TubolsilloColors
+import dev.tubolsillo.app.ui.theme.TubolsilloShapes
 import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 import kotlin.math.abs
@@ -107,18 +114,11 @@ private fun HomeCreditsCard(
     val overview by viewModel.overview.collectAsState()
     if (overview.isEmpty) return
     val next = overview.nextPayment
-    Surface(
-        onClick = onOpenCredits,
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp),
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+    TubolsilloCard(onClick = onOpenCredits) {
+        Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "CRÉDITOS",
+                    text = "Créditos",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
@@ -146,7 +146,7 @@ private fun HomeCreditsCard(
                 Text(
                     text = "Próximo pago · " + dev.tubolsillo.app.ui.components.formatDate(due) +
                         (next.dueAmountMinor?.let { " · " + dev.tubolsillo.app.core.money.MoneyFormatter.formatMinor(it, next.currency) } ?: ""),
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = TNUM),
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
@@ -162,21 +162,37 @@ fun HomeScreen(
     onOpenRates: () -> Unit,
     onManageCategories: () -> Unit,
     onOpenCredits: () -> Unit = {},
+    initialTab: Int? = null,
+    onInitialTabApplied: () -> Unit = {},
     viewModel: DashboardViewModel = koinViewModel(),
     budgetViewModel: BudgetViewModel = koinViewModel(),
+    creditsViewModel: dev.tubolsillo.app.ui.credits.CreditsViewModel = koinViewModel(),
 ) {
     val dashboard by viewModel.dashboard.collectAsState()
+    val dashboardError by viewModel.dashboardError.collectAsState()
     val stats by viewModel.stats.collectAsState()
     val plan by viewModel.planSummary.collectAsState()
     val rates by viewModel.rates.collectAsState()
     val ratesSnapshot by viewModel.ratesSnapshot.collectAsState()
     val month by viewModel.month.collectAsState()
     val budget by budgetViewModel.monthData.collectAsState()
+    val pendingInstallments by creditsViewModel.pendingInstallments.collectAsState()
     val settings: dev.tubolsillo.app.domain.repo.SettingsRepository = org.koin.compose.koinInject()
+    val accountRepository: AccountRepository = org.koin.compose.koinInject()
+    val ratesRefresher: RatesRefresher = org.koin.compose.koinInject()
     val hideBalance by settings.hideBalance.collectAsState()
+    val snackbar = LocalSnackbar.current
     val scope = rememberCoroutineScope()
 
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var tab by rememberSaveable { mutableIntStateOf(initialTab ?: 0) }
+    // Evento one-shot del aviso de presupuesto: cambia a "Presupuestos" y avisa
+    // que ya se aplicó para no repetirlo al recomponer ni al rotar.
+    LaunchedEffect(initialTab) {
+        if (initialTab != null) {
+            tab = initialTab
+            onInitialTabApplied()
+        }
+    }
     var showAddAccount by remember { mutableStateOf(false) }
     // Long-press en una cuenta: acciones rápidas sin entrar al detalle.
     var accountActions by remember { mutableStateOf<dev.tubolsillo.app.domain.model.AccountBalanceView?>(null) }
@@ -192,6 +208,8 @@ fun HomeScreen(
         accounts = dashboard?.accounts.orEmpty(),
         vesPerDollar = vesPerDollar,
         nowMs = dev.tubolsillo.app.core.time.nowMillis(),
+        installments = pendingInstallments,
+        usdPerUnit = rates,
     )
 
     // El widget lee este número sin abrir la app; se actualiza cuando cambia.
@@ -200,17 +218,55 @@ fun HomeScreen(
     }
 
     // Arrastrar hacia abajo consulta los portales vinculados sin esperar a que
-    // pasen los 10 minutos del sync automático.
+    // pasen los 10 minutos del sync automático, y actualiza las tasas.
     val autoSync: dev.tubolsillo.app.data.source.portal.PortalAutoSync = org.koin.compose.koinInject()
     var refreshing by remember { mutableStateOf(false) }
+    var ratesRefreshing by remember { mutableStateOf(false) }
+
+    fun refreshRates() {
+        if (ratesRefreshing) return
+        ratesRefreshing = true
+        scope.launch {
+            val result = runCatching { ratesRefresher.refreshDetailed() }.getOrNull()
+            ratesRefreshing = false
+            snackbar?.show(
+                when {
+                    result == null ->
+                        "No se pudieron actualizar las tasas y no hay una guardada."
+                    result.fromCache && result.stale ->
+                        "Sin conexión. Se muestran tasas guardadas desactualizadas."
+                    result.fromCache ->
+                        "Sin conexión. Se muestran las últimas tasas guardadas."
+                    else -> "Tasas actualizadas."
+                },
+            )
+        }
+    }
 
     androidx.compose.material3.pulltorefresh.PullToRefreshBox(
         isRefreshing = refreshing,
         onRefresh = {
+            if (refreshing) return@PullToRefreshBox
             refreshing = true
+            ratesRefreshing = true
             scope.launch {
-                runCatching { autoSync.refreshNow() }
+                val portalError = runCatching { autoSync.refreshNow() }.exceptionOrNull()
+                val result = runCatching { ratesRefresher.refreshDetailed() }.getOrNull()
                 refreshing = false
+                ratesRefreshing = false
+                snackbar?.show(
+                    when {
+                        portalError != null && result == null ->
+                            "No se pudieron actualizar los datos. Revisa tu conexión."
+                        portalError != null ->
+                            "No se pudieron sincronizar los portales. Las tasas sí se actualizaron."
+                        result == null ->
+                            "Las tasas no se pudieron actualizar y no hay una guardada."
+                        result.fromCache ->
+                            "Sin conexión. Las tasas guardadas siguen vigentes."
+                        else -> "Datos actualizados."
+                    },
+                )
             }
         },
         modifier = Modifier.fillMaxSize(),
@@ -224,18 +280,11 @@ fun HomeScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item(key = "header") {
-            Column {
-                Text(
-                    text = "Inicio",
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
-                )
-                Text(
-                    text = "TuBolsillo · Finanzas personales",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            Text(
+                text = "Inicio",
+                style = MaterialTheme.typography.headlineLarge,
+                color = MaterialTheme.colorScheme.onBackground,
+            )
         }
         item(key = "tabs") {
             SegmentedTabs(
@@ -247,43 +296,95 @@ fun HomeScreen(
 
         if (tab == 0) {
             item(key = "greeting") { GreetingCard() }
-            item(key = "balance") {
-                BalanceCard(
-                    assetsUsd = dashboard?.totals?.assetsUsd ?: 0.0,
-                    vesPerDollar = vesPerDollar,
-                    hidden = hideBalance,
-                    safe = safeToSpend,
-                    onToggleHidden = { scope.launch { settings.setHideBalance(!hideBalance) } },
-                )
+            if (dashboardError) {
+                item(key = "load-error") {
+                    HomeLoadErrorCard(onRetry = viewModel::retryDashboard)
+                }
+            } else if (dashboard == null) {
+                item(key = "balance") {
+                    BalanceCard(
+                        assetsUsd = 0.0,
+                        vesPerDollar = vesPerDollar,
+                        hidden = false,
+                        safe = null,
+                        onToggleHidden = { scope.launch { settings.setHideBalance(!hideBalance) } },
+                        loading = true,
+                    )
+                }
+                item(key = "new-record") { NewRecordCard(onNewRecord = onNewRecord) }
+                item(key = "accounts-h") { SectionHeader(title = "Mis cuentas") }
+                item(key = "accounts") { AccountsSkeleton() }
+                item(key = "rates") {
+                    RatesCard(
+                        snapshot = ratesSnapshot,
+                        vesPerDollar = vesPerDollar,
+                        refreshing = ratesRefreshing,
+                        onOpenRates = onOpenRates,
+                        onRefresh = { refreshRates() },
+                    )
+                }
+                item(key = "metrics") { MetricsGrid(stats = null, loading = true) }
+            } else if (accounts.isEmpty()) {
+                item(key = "empty-accounts") {
+                    EmptyState(
+                        title = "Agrega tu primera cuenta",
+                        text = "Así empieza a responder cuánto puedes gastar.",
+                        actionLabel = "Agregar cuenta",
+                        onAction = { showAddAccount = true },
+                    )
+                }
+                item(key = "rates") {
+                    RatesCard(
+                        snapshot = ratesSnapshot,
+                        vesPerDollar = vesPerDollar,
+                        refreshing = ratesRefreshing,
+                        onOpenRates = onOpenRates,
+                        onRefresh = { refreshRates() },
+                    )
+                }
+                item(key = "credits") { HomeCreditsCard(onOpenCredits = onOpenCredits) }
+            } else {
+                item(key = "capture-banner") { CaptureSetupBanner() }
+                item(key = "balance") {
+                    BalanceCard(
+                        assetsUsd = dashboard?.totals?.assetsUsd ?: 0.0,
+                        vesPerDollar = vesPerDollar,
+                        hidden = hideBalance,
+                        safe = safeToSpend,
+                        onToggleHidden = { scope.launch { settings.setHideBalance(!hideBalance) } },
+                    )
+                }
+                item(key = "new-record") { NewRecordCard(onNewRecord = onNewRecord) }
+                item(key = "accounts-h") { SectionHeader(title = "Mis cuentas") }
+                item(key = "accounts") {
+                    AccountTileGrid(
+                        views = accounts,
+                        onAccountClick = onAccountClick,
+                        onAddAccount = { showAddAccount = true },
+                        onAccountLongClick = { accountActions = it },
+                    )
+                }
+                // Las tasas son una utilidad: van después de lo que el usuario
+                // mira todos los días (saldo, alta rápida y cuentas).
+                item(key = "rates") {
+                    RatesCard(
+                        snapshot = ratesSnapshot,
+                        vesPerDollar = vesPerDollar,
+                        refreshing = ratesRefreshing,
+                        onOpenRates = onOpenRates,
+                        onRefresh = { refreshRates() },
+                    )
+                }
+                item(key = "credits") { HomeCreditsCard(onOpenCredits = onOpenCredits) }
+                item(key = "period") {
+                    PeriodSelector(
+                        month = month,
+                        onPrevious = viewModel::previousMonth,
+                        onNext = viewModel::nextMonth,
+                    )
+                }
+                item(key = "metrics") { MetricsGrid(stats = stats, loading = stats == null) }
             }
-            item(key = "new-record") { NewRecordCard(onNewRecord = onNewRecord) }
-            item(key = "accounts-h") { SectionHeader(title = "Mis cuentas") }
-            item(key = "accounts") {
-                AccountTileGrid(
-                    views = accounts,
-                    onAccountClick = onAccountClick,
-                    onAddAccount = { showAddAccount = true },
-                    onAccountLongClick = { accountActions = it },
-                )
-            }
-            // Las tasas son una utilidad: van después de lo que el usuario
-            // mira todos los días (saldo, alta rápida y cuentas).
-            item(key = "rates") {
-                RatesCard(
-                    snapshot = ratesSnapshot,
-                    vesPerDollar = vesPerDollar,
-                    onOpenRates = onOpenRates,
-                )
-            }
-            item(key = "credits") { HomeCreditsCard(onOpenCredits = onOpenCredits) }
-            item(key = "period") {
-                PeriodSelector(
-                    month = month,
-                    onPrevious = viewModel::previousMonth,
-                    onNext = viewModel::nextMonth,
-                )
-            }
-            item(key = "metrics") { MetricsGrid(stats = stats) }
         } else if (tab == 2) {
             item(key = "credits-tab") {
                 CreditsTabContent(
@@ -387,12 +488,18 @@ fun HomeScreen(
     }
 
     archiving?.let { acc ->
+        val accountId = acc.accountId
+        val accountName = acc.name
         dev.tubolsillo.app.ui.components.ConfirmDeleteDialog(
-            title = "¿Archivar «" + acc.name + "»?",
+            title = "¿Archivar «" + accountName + "»?",
             message = "Deja de mostrarse en Inicio. Sus movimientos se conservan.",
             onConfirm = {
-                viewModel.archiveAccount(acc.accountId)
+                viewModel.archiveAccount(accountId)
                 archiving = null
+                snackbar?.show(
+                    message = "Cuenta archivada",
+                    actionLabel = "Deshacer",
+                ) { scope.launch { accountRepository.unarchive(accountId) } }
             },
             onDismiss = { archiving = null },
         )
@@ -414,13 +521,13 @@ private fun GreetingCard() {
     else MaterialTheme.colorScheme.onPrimary
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = TubolsilloShapes.card,
         color = Color.Transparent,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(16.dp))
+                .clip(TubolsilloShapes.card)
                 .background(Brush.horizontalGradient(listOf(start, end))),
         ) {
             // Dos círculos apenas visibles: dan profundidad sin textura.
@@ -467,7 +574,9 @@ private fun GreetingCard() {
 private fun RatesCard(
     snapshot: dev.tubolsillo.app.domain.repo.RatesSnapshot?,
     vesPerDollar: Double,
+    refreshing: Boolean,
     onOpenRates: () -> Unit,
+    onRefresh: () -> Unit,
 ) {
     fun inBs(value: Double): String =
         MoneyFormatter.formatMinor((value * 100).toLong(), "VES")
@@ -485,6 +594,30 @@ private fun RatesCard(
     val usdtLabel = "USDT P2P"
     val usdtValue = snapshot?.p2pUsdtVes?.takeIf { it > 0 }?.let { inBs(it) } ?: "—"
 
+    val now = nowMillis()
+    val bcvEffective = snapshot?.bcvEffectiveDate
+        ?.let { runCatching { kotlinx.datetime.LocalDate.parse(it) }.getOrNull() }
+    val bcvStale = snapshot?.let {
+        dev.tubolsillo.app.domain.model.RateFreshness.isStale(
+            now, it.bcvFetchedAt, dev.tubolsillo.app.domain.model.RateSource.BCV,
+            effectiveDate = bcvEffective,
+        )
+    } ?: false
+    val p2pStale = snapshot?.let {
+        dev.tubolsillo.app.domain.model.RateFreshness.isStale(
+            now, it.p2pFetchedAt, dev.tubolsillo.app.domain.model.RateSource.PARALLEL,
+        )
+    } ?: false
+    val bcvCaption = snapshot?.let {
+        dev.tubolsillo.app.ui.components.rateAsOfLabel(it.bcvFetchedAt, bcvStale)
+    }
+    val p2pCaption = snapshot?.let {
+        dev.tubolsillo.app.ui.components.rateAsOfLabel(it.p2pFetchedAt, p2pStale)
+    }
+    val gapPercent = snapshot
+        ?.takeIf { it.bcvUsdBs > 0 && it.p2pUsdtVes > 0 }
+        ?.let { (it.p2pUsdtVes / it.bcvUsdBs - 1.0) * 100.0 }
+
     TubolsilloCard {
         CardHeader(
             title = "Tasas de hoy",
@@ -493,26 +626,57 @@ private fun RatesCard(
         )
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            RateTile(dollarLabel, dollarValue, Modifier.weight(1f))
-            RateTile(euroLabel, euroValue, Modifier.weight(1f))
-            RateTile(usdtLabel, usdtValue, Modifier.weight(1f))
+            RateTile(dollarLabel, dollarValue, bcvCaption, Modifier.weight(1f))
+            RateTile(euroLabel, euroValue, bcvCaption, Modifier.weight(1f))
+            RateTile(usdtLabel, usdtValue, p2pCaption, Modifier.weight(1f))
         }
-        if (snapshot == null) {
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "Actualizando referencias…",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+        gapPercent?.let { gap ->
+            Spacer(Modifier.height(6.dp))
+            androidx.compose.material3.AssistChip(
+                onClick = onOpenRates,
+                label = {
+                    Text(
+                        text = "Brecha " + homePercent(gap),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFeatureSettings = TNUM,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                    )
+                },
             )
+        }
+        when {
+            refreshing -> {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Actualizando referencias…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            snapshot == null -> {
+                Spacer(Modifier.height(4.dp))
+                TextButton(
+                    onClick = onRefresh,
+                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
+                ) {
+                    Text("Toca para actualizar")
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun RateTile(label: String, value: String, modifier: Modifier = Modifier) {
+private fun RateTile(
+    label: String,
+    value: String,
+    caption: String? = null,
+    modifier: Modifier = Modifier,
+) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
+        shape = TubolsilloShapes.tile,
         color = TubolsilloColors.tileFill,
     ) {
         Column(
@@ -535,8 +699,24 @@ private fun RateTile(label: String, value: String, modifier: Modifier = Modifier
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
             )
+            caption?.let {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                )
+            }
         }
     }
+}
+
+/** "34,2 %" para el chip de brecha; sin signo porque no es una variación. */
+private fun homePercent(value: Double): String {
+    val scaled = kotlin.math.round(value * 10.0).toLong()
+    return (scaled / 10).toString() + "," + kotlin.math.abs(scaled % 10).toString() + " %"
 }
 
 /** El total en cuentas, con su equivalencia en bolívares. */
@@ -547,8 +727,21 @@ private fun BalanceCard(
     hidden: Boolean,
     safe: dev.tubolsillo.app.domain.model.SafeToSpend?,
     onToggleHidden: () -> Unit,
+    loading: Boolean = false,
 ) {
     TubolsilloCard {
+        if (loading) {
+            Text(
+                text = "Tu saldo en cuentas",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(6.dp))
+            SkeletonBlock(Modifier.width(170.dp), 34.dp)
+            Spacer(Modifier.height(8.dp))
+            SkeletonBlock(Modifier.width(120.dp), 12.dp)
+            return@TubolsilloCard
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = "Tu saldo en cuentas",
@@ -556,12 +749,12 @@ private fun BalanceCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f),
             )
-            IconButton(onClick = onToggleHidden, modifier = Modifier.size(28.dp)) {
+            IconButton(onClick = onToggleHidden, modifier = Modifier.size(48.dp)) {
                 Icon(
                     imageVector = if (hidden) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
                     contentDescription = if (hidden) "Mostrar saldo" else "Ocultar saldo",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }
@@ -617,6 +810,50 @@ private fun BalanceCard(
     }
 }
 
+@Composable
+private fun SkeletonBlock(modifier: Modifier = Modifier, height: Dp) {
+    Box(
+        modifier = modifier
+            .height(height)
+            .background(
+                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.12f),
+                RoundedCornerShape(8.dp),
+            ),
+    )
+}
+
+@Composable
+private fun AccountsSkeleton() {
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        repeat(3) {
+            SkeletonBlock(Modifier.weight(1f), 96.dp)
+        }
+    }
+}
+
+@Composable
+private fun HomeLoadErrorCard(onRetry: () -> Unit) {
+    TubolsilloCard {
+        Text(
+            text = "No se pudieron cargar tus cuentas",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "Revisa que la app pueda leer tus datos e inténtalo de nuevo.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        TextButton(
+            onClick = onRetry,
+            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
+        ) {
+            Text("Reintentar")
+        }
+    }
+}
+
 /**
  * Alta rápida compacta: dos acciones en un solo renglón. Antes era una tarjeta
  * verde grande con dos filas que ocupaba media pantalla y se confundía con un
@@ -641,13 +878,13 @@ private fun QuickAction(
     onClick: () -> Unit,
 ) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = TubolsilloShapes.field,
         color = MaterialTheme.colorScheme.primary,
         modifier = modifier,
     ) {
         Row(
             modifier = Modifier
-                .clip(RoundedCornerShape(14.dp))
+                .clip(TubolsilloShapes.field)
                 .clickable(onClick = onClick)
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -665,7 +902,20 @@ private fun QuickAction(
 }
 
 @Composable
-private fun MetricsGrid(stats: StatsData?) {
+private fun MetricsGrid(stats: StatsData?, loading: Boolean = false) {
+    if (loading) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SkeletonMetricCard(Modifier.weight(1f))
+            SkeletonMetricCard(Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SkeletonMetricCard(Modifier.weight(1f))
+            SkeletonMetricCard(Modifier.weight(1f))
+        }
+        return
+    }
+
     val metrics = stats?.metrics
     val previous = stats?.previousMetrics
 
@@ -706,6 +956,24 @@ private fun MetricsGrid(stats: StatsData?) {
             deltaPositive = null,
             modifier = Modifier.weight(1f),
         )
+    }
+}
+
+@Composable
+private fun SkeletonMetricCard(modifier: Modifier = Modifier) {
+    TubolsilloCard(
+        modifier = modifier,
+        contentPadding = PaddingValues(14.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SkeletonBlock(Modifier.weight(1f), 12.dp)
+            Spacer(Modifier.width(8.dp))
+            SkeletonBlock(Modifier.size(28.dp), 28.dp)
+        }
+        Spacer(Modifier.height(10.dp))
+        SkeletonBlock(Modifier.width(90.dp), 20.dp)
+        Spacer(Modifier.height(6.dp))
+        SkeletonBlock(Modifier.width(120.dp), 10.dp)
     }
 }
 
@@ -889,7 +1157,7 @@ private fun CreditsTabContent(
         overview.items.forEach { item ->
             Surface(
                 onClick = { onOpenAccount(item.accountId) },
-                shape = RoundedCornerShape(14.dp),
+                shape = TubolsilloShapes.field,
                 color = MaterialTheme.colorScheme.surface,
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -913,15 +1181,47 @@ private fun CreditsTabContent(
                             maxLines = 1,
                         )
                     }
-                    Text(
-                        text = if (item.debtUnknown) "—" else
-                            dev.tubolsillo.app.core.money.MoneyFormatter.formatMinor(item.debtMinor, item.currency),
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontFeatureSettings = dev.tubolsillo.app.ui.theme.TNUM,
-                        ),
-                        color = dev.tubolsillo.app.ui.theme.TubolsilloColors.negative,
-                    )
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = when {
+                                item.availableMinor != null -> "Disponible"
+                                item.kind == dev.tubolsillo.app.domain.model.AccountKind.BNPL -> "Debes"
+                                else -> "Deuda"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = when {
+                                item.availableMinor != null ->
+                                    dev.tubolsillo.app.core.money.MoneyFormatter.formatMinor(
+                                        item.availableMinor!!, item.currency
+                                    )
+                                item.debtUnknown -> "—"
+                                else -> dev.tubolsillo.app.core.money.MoneyFormatter.formatMinor(
+                                    item.debtMinor, item.currency
+                                )
+                            },
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = dev.tubolsillo.app.ui.theme.TNUM,
+                            ),
+                            color = if (item.availableMinor != null)
+                                MaterialTheme.colorScheme.onSurface
+                            else dev.tubolsillo.app.ui.theme.TubolsilloColors.negative,
+                        )
+                        if (item.availableMinor != null) {
+                            Text(
+                                text = "Debes " + dev.tubolsillo.app.core.money.MoneyFormatter.formatMinor(
+                                    item.debtMinor, item.currency
+                                ),
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFeatureSettings = dev.tubolsillo.app.ui.theme.TNUM
+                                ),
+                                color = dev.tubolsillo.app.ui.theme.TubolsilloColors.negative,
+                            )
+                        }
+                    }
                 }
             }
         }

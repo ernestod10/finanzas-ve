@@ -13,6 +13,9 @@ data class TagBudgetView(
     val spentUsd: Double,
     /** Color de la categoría, para la barra y la dona de gastos. */
     val colorHex: String? = null,
+    /** Límite original, para los avisos en la moneda en que se cargó. */
+    val limitMinor: Long? = null,
+    val limitCurrency: String? = null,
 ) {
     val remainingUsd: Double? get() = limitUsd?.minus(spentUsd)
     val progress: Float? get() = limitUsd?.let { if (it <= 0) null else (spentUsd / it).toFloat().coerceIn(0f, 1.5f) }

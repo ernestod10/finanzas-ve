@@ -6,7 +6,7 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
-/** Cuota BNPL (Cashea: pagos quincenales). La deuda = Σ cuotas PENDING. */
+/** Cuota BNPL (Cashea: pagos quincenales). Desglose de la deuda de la línea. */
 @Entity(
     tableName = "installments",
     indices = [Index("accountId")],
@@ -20,4 +20,10 @@ data class InstallmentEntity(
     val currency: String,
     val status: String,
     val txId: Long? = null,
+    /** Pata en la línea BNPL del pago que marcó la cuota; null si es solo estado. */
+    val paymentTxId: Long? = null,
+    /** LINKED, REGISTERED o MARKED. Null en cuotas pagadas antes de este campo. */
+    val paymentKind: String? = null,
+    /** Categoría del movimiento bancario antes de vincularlo; permite revertir. */
+    val linkedPrevCategory: String? = null,
 )

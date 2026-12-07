@@ -32,6 +32,7 @@ class BudgetCalculator(
             val tx = txWithTags.transaction
             if (tx.amountMinor >= 0) continue
             if (TransactionCategory.fromKey(tx.category) == TransactionCategory.TRANSFER) continue
+            if (TransactionCategory.fromKey(tx.category) == TransactionCategory.LOAN) continue
             // Usa el equivalente en USD congelado al día de la transacción;
             // si no existe (transacciones viejas), calcula con la tasa vigente.
             val usd = tx.usdEquivalentMinor?.let { it / dev.tubolsillo.app.core.money.Money.pow10(2) }
@@ -53,8 +54,9 @@ class BudgetCalculator(
             }
         }
 
-        val limitByCat = budgets.associate { budget ->
-            budget.tagName to budget.limitMinor / Money.pow10(Currency.of(budget.currency).decimals) *
+        val budgetByCat = budgets.associateBy { it.tagName }
+        val limitByCat = budgetByCat.mapValues { (_, budget) ->
+            budget.limitMinor / Money.pow10(Currency.of(budget.currency).decimals) *
                 (rates[budget.currency] ?: 1.0)
         }
 
@@ -66,11 +68,14 @@ class BudgetCalculator(
         val catNames = definedNames + extraNames
 
         val rows = catNames.map { name ->
+            val budget = budgetByCat[name]
             TagBudgetView(
                 tagName = name,
                 limitUsd = limitByCat[name],
                 spentUsd = spentByCat[name] ?: 0.0,
                 colorHex = categoryById.values.firstOrNull { it.name == name }?.colorHex,
+                limitMinor = budget?.limitMinor,
+                limitCurrency = budget?.currency,
             )
         }
         val totalSpent = rows.sumOf { it.spentUsd }

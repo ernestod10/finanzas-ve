@@ -34,6 +34,7 @@ import dev.tubolsillo.app.core.money.MoneyFormatter
 import dev.tubolsillo.app.domain.model.SourceType
 import dev.tubolsillo.app.ui.theme.TNUM
 import dev.tubolsillo.app.ui.theme.TubolsilloColors
+import dev.tubolsillo.app.ui.theme.TubolsilloShapes
 
 /**
  * Fila de movimiento al estilo de una lista agrupada de iOS: icono en
@@ -154,7 +155,7 @@ private fun SourceGlyph(source: SourceType) {
             .size(28.dp)
             .background(
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.10f),
-                shape = RoundedCornerShape(7.dp),
+                shape = TubolsilloShapes.chip,
             ),
         contentAlignment = Alignment.Center,
     ) {

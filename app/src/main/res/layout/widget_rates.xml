@@ -28,7 +28,7 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="CAMBIO · USD → Bs."
+            android:text="TASAS"
             android:letterSpacing="0.10"
             android:textColor="#7A7F7B"
             android:textSize="10sp"
@@ -51,6 +51,14 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:text="BCV — · P2P —"
+        android:textColor="#7A7F7B"
+        android:textSize="10sp" />
+
+    <TextView
+        android:id="@+id/widget_status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Brecha — · actualizada hace —"
         android:textColor="#7A7F7B"
         android:textSize="10sp" />
 

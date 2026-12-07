@@ -1,5 +1,6 @@
 package dev.tubolsillo.app.core.di
 
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
@@ -13,16 +14,25 @@ import dev.tubolsillo.app.ai.LocalLlmAnalyzer
 import dev.tubolsillo.app.ai.NanoCaptureAnalyzer
 import dev.tubolsillo.app.core.crypto.AndroidSecretStore
 import dev.tubolsillo.app.core.crypto.SecretStore
+import dev.tubolsillo.app.core.db.AndroidDatabaseSecurityStatus
+import dev.tubolsillo.app.core.db.DatabaseSecurityStatus
 import dev.tubolsillo.app.core.notify.AndroidCaptureNotifier
+import dev.tubolsillo.app.core.notify.AndroidBudgetAlertNotifier
+import dev.tubolsillo.app.core.notify.BudgetAlertNotifier
 import dev.tubolsillo.app.core.notify.CaptureNotifier
+import dev.tubolsillo.app.core.platform.AndroidBackupDestination
 import dev.tubolsillo.app.core.platform.BackgroundScheduler
+import dev.tubolsillo.app.core.platform.BackupDestination
 import dev.tubolsillo.app.core.platform.CurrentActivityHolder
 import dev.tubolsillo.app.core.platform.PortalGateway
+import dev.tubolsillo.app.core.platform.WidgetUpdater
 import dev.tubolsillo.app.domain.ai.CaptureAnalyzer
 import dev.tubolsillo.app.domain.ai.LocalModelManager
 import dev.tubolsillo.app.portal.AndroidPortalGateway
 import dev.tubolsillo.app.data.source.binance.BinanceSync
 import dev.tubolsillo.app.data.source.binance.BinanceWorker
+import dev.tubolsillo.app.data.source.rates.RatesWorker
+import dev.tubolsillo.app.widget.AndroidWidgetUpdater
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.module.dsl.singleOf
 import org.koin.dsl.module
@@ -35,8 +45,12 @@ import java.util.concurrent.TimeUnit
  */
 val androidPlatformModule = module {
     single<SecretStore> { AndroidSecretStore(androidContext()) }
+    single<DatabaseSecurityStatus> { AndroidDatabaseSecurityStatus(androidContext()) }
     single<CaptureNotifier> { AndroidCaptureNotifier(androidContext()) }
+    single<BudgetAlertNotifier> { AndroidBudgetAlertNotifier(androidContext()) }
     single<BackgroundScheduler> { WorkManagerScheduler(androidContext()) }
+    single<WidgetUpdater> { AndroidWidgetUpdater(androidContext()) }
+    single<BackupDestination> { AndroidBackupDestination(androidContext(), get()) }
     single { CurrentActivityHolder() }
     single<PortalGateway> { AndroidPortalGateway(androidContext(), get()) }
     // Lector de capturas: Gemini Nano (AICore) si el teléfono lo soporta; si no,
@@ -84,6 +98,40 @@ class WorkManagerScheduler(private val context: android.content.Context) : Backg
         )
     }
 
+    override fun scheduleRatesRefresh() {
+        val request = PeriodicWorkRequestBuilder<RatesWorker>(6, TimeUnit.HOURS)
+            .setConstraints(
+                Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .build()
+            )
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+            .build()
+        WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+            UNIQUE_RATES,
+            ExistingPeriodicWorkPolicy.KEEP,
+            request,
+        )
+    }
+
+    override fun scheduleAutoBackup(frequency: String) {
+        val days = if (frequency == "WEEKLY") 7L else 1L
+        val request = PeriodicWorkRequestBuilder<dev.tubolsillo.app.data.source.backup.AutoBackupWorker>(
+            days, TimeUnit.DAYS,
+        ).setConstraints(
+            Constraints.Builder().setRequiresBatteryNotLow(true).build()
+        ).build()
+        WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+            UNIQUE_AUTO_BACKUP,
+            ExistingPeriodicWorkPolicy.UPDATE,
+            request,
+        )
+    }
+
+    override fun cancelAutoBackup() {
+        WorkManager.getInstance(context).cancelUniqueWork(UNIQUE_AUTO_BACKUP)
+    }
+
     /** Primer aviso a las 9:00 locales, no a la hora en que se abrió la app. */
     private fun hoursUntilNine(): Long {
         val calendar = java.util.Calendar.getInstance().apply {
@@ -116,5 +164,7 @@ class WorkManagerScheduler(private val context: android.content.Context) : Backg
         const val UNIQUE_PERIODIC = "binance_sync_periodic"
         const val UNIQUE_NOW = "binance_sync_now"
         const val UNIQUE_REMINDERS = "due_reminders_daily"
+        const val UNIQUE_RATES = "rates_refresh_periodic"
+        const val UNIQUE_AUTO_BACKUP = "auto_backup_periodic"
     }
 }

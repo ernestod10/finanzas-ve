@@ -6,6 +6,7 @@ import dev.tubolsillo.app.core.db.dao.TransactionDao
 import dev.tubolsillo.app.core.db.entity.TransactionEntity
 import dev.tubolsillo.app.core.money.AmountNormalizer
 import dev.tubolsillo.app.core.text.MerchantNormalizer
+import dev.tubolsillo.app.core.time.DateParser
 import dev.tubolsillo.app.domain.model.Institution
 import dev.tubolsillo.app.domain.model.SourceType
 import dev.tubolsillo.app.domain.model.TransactionCategory
@@ -14,13 +15,7 @@ import dev.tubolsillo.app.domain.repo.AccountRepository
 import dev.tubolsillo.app.domain.usecase.DedupGate
 import dev.tubolsillo.app.domain.usecase.RuleEngine
 import dev.tubolsillo.app.domain.usecase.TransferMatcher
-import kotlinx.datetime.Instant
-import kotlinx.datetime.LocalDate
-import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
-import kotlinx.datetime.atStartOfDayIn
-import kotlinx.datetime.toInstant
-import kotlin.time.ExperimentalTime
 
 /** Fila de CSV ya normalizada, lista para importar. */
 data class CsvRow(
@@ -163,44 +158,11 @@ class CsvImporter(
         }
 
         /**
-         * Parsea fechas: epoch (s o ms), ISO instant, o un subconjunto de
-         * patrones java.time-like (yyyy, MM, dd, HH, mm, ss con separadores
-         * literales). Sin java.time: motor propio sobre kotlinx-datetime.
+         * Parsea fechas con el mismo motor que el portal (DateParser): epoch
+         * (s o ms), ISO, o un subconjunto de patrones java.time-like. Incluye
+         * la regla de año de dos dígitos (26 -> 2026).
          */
-        @OptIn(ExperimentalTime::class)
-        fun parseDate(raw: String, pattern: String?, zone: TimeZone): Long? {
-            val trimmed = raw.trim()
-            trimmed.toLongOrNull()?.let { epoch ->
-                return if (epoch < 10_000_000_000L) epoch * 1000 else epoch
-            }
-            runCatching { return Instant.parse(trimmed).toEpochMilliseconds() }
-
-            val pat = pattern ?: "yyyy-MM-dd'T'HH:mm:ss"
-            val intGroups = Regex("(\\d+)").findAll(trimmed).map { it.value.toIntOrNull() }.toList()
-            val valid = setOf("yyyy", "MM", "dd", "HH", "mm", "ss")
-            val tokens = Regex("[a-zA-Z]+").findAll(pat).map { it.value }.filter { it in valid }.toList()
-            if (intGroups.size != tokens.size || intGroups.any { it == null }) return null
-
-            val ints = intGroups.map { it!! }
-            var year = 0; var month = 1; var day = 1
-            var hour = 0; var minute = 0; var second = 0
-            tokens.forEachIndexed { idx, token ->
-                when (token) {
-                    "yyyy" -> year = ints[idx]
-                    "MM" -> month = ints[idx]
-                    "dd" -> day = ints[idx]
-                    "HH" -> hour = ints[idx]
-                    "mm" -> minute = ints[idx]
-                    "ss" -> second = ints[idx]
-                }
-            }
-            if (year <= 0) return null
-            return runCatching {
-                LocalDateTime(year, month, day, hour, minute, second, 0)
-                    .toInstant(zone).toEpochMilliseconds()
-            }.getOrNull() ?: runCatching {
-                LocalDate(year, month, day).atStartOfDayIn(zone).toEpochMilliseconds()
-            }.getOrNull()
-        }
+        fun parseDate(raw: String, pattern: String?, zone: TimeZone): Long? =
+            DateParser.parse(raw, pattern, zone)
     }
 }

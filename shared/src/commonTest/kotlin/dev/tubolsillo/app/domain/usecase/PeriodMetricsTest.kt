@@ -57,6 +57,21 @@ class PeriodMetricsTest {
     }
 
     @Test
+    fun `los movimientos de prestamo no cuentan como ingreso ni gasto`() {
+        val metrics = calculator.compute(
+            listOf(
+                tx(1, -100_00, category = TransactionCategory.LOAN),
+                tx(2, +100_00, category = TransactionCategory.LOAN),
+                tx(3, -25_00, category = TransactionCategory.MERCHANT),
+            ),
+            rates,
+        )
+        assertEquals(0.0, metrics.incomeUsd, 0.001)
+        assertEquals(25.0, metrics.expenseUsd, 0.001)
+        assertEquals(1, metrics.txCount)
+    }
+
+    @Test
     fun `los montos en bolivares se convierten con la tasa`() {
         val metrics = calculator.compute(listOf(tx(1, -1000_00, currency = "VES")), rates)
         assertEquals(20.0, metrics.expenseUsd, 0.001)

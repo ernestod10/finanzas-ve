@@ -13,8 +13,18 @@ dato financiero sale del dispositivo.
 - **Binance**: saldos, depósitos, retiros, P2P y Binance Pay con llaves de solo
   lectura.
 - **Tasas**: BCV (dólar y euro) y USDT P2P, con snapshot para no perder el
-  histórico cuando el banco central no publica.
-- **Plan del mes**: ingresos y gastos estimados por fecha, enfrentados a lo real.
+  histórico cuando el banco central no publica. Si una fuente falla, usa las
+  demás y marca la tasa guardada como desactualizada. Muestra la **brecha
+  cambiaria** con variación a 7 y 30 días y un gráfico de 30 días.
+- **Plan del mes**: ingresos y gastos estimados por fecha, enfrentados a lo real,
+  con alertas cuando un presupuesto llega al 75 % y cuando se supera.
+- **Cashea**: compras a plazos con cuotas, pago de cuotas y detección de pagos
+  posibles. La compra se registra como gasto único (devengo) y cada cuota es una
+  transferencia.
+- **Préstamos personales**: lo que prestaste y lo que debes, con cobros y pagos
+  parciales, y sin contarlos como gasto o ingreso.
+- **Metas de ahorro** y **transferencias** entre cuentas propias.
+- **Widgets**: tasas con brecha, disponible para gastar y alta rápida de gasto.
 - **Estadísticas**: tendencia del saldo y estructura del gasto.
 - **IA on-device**: Gemini Nano (AICore) para interpretar capturas, descartar
   ruido, sugerir categorías y redactar el resumen del mes. Si el teléfono no
@@ -64,15 +74,21 @@ GitHub Releases. Las instalaciones existentes lo ven en **Menú → Aplicación*
 ## Tests
 
 - Unitarios de dominio y parsers (Kotlin common, sin emulador).
-- Migraciones de Room 4→5 y 5→6 sobre SQLite en memoria.
+- Migraciones de Room 1→12 sobre SQLite en memoria y sobre SQLCipher.
 - `MockEngine` de Ktor para las APIs de Binance y de GitHub Releases.
+- Smoke tests instrumentados (alta, transferencia, deshacer, préstamos,
+  navegación y migración): solo corren con un dispositivo o emulador conectado;
+  el debug compila para arm64 y x86_64.
 
 ```bash
-./gradlew :shared:testDebugUnitTest
+./gradlew :shared:testDebugUnitTest          # JVM
+./gradlew :app:connectedDebugAndroidTest     # necesita adb
 ```
 
 ## Privacidad
 
 Las llaves de API, las credenciales de los portales y la base de datos viven en
-almacenamiento cifrado/bajo el sandbox de la app. No hay servidores propios ni
-telemetría.
+almacenamiento cifrado/bajo el sandbox de la app. La base usa **SQLCipher** con
+una clave de 32 bytes envuelta con el Keystore de Android; la migración desde una
+base sin cifrar valida todo antes de reemplazar el archivo y, si falla, sigue sin
+cifrar sin perder datos. No hay servidores propios ni telemetría.

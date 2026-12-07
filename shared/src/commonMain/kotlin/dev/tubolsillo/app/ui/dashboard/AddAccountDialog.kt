@@ -1,7 +1,8 @@
 package dev.tubolsillo.app.ui.dashboard
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
@@ -24,7 +24,6 @@ import androidx.compose.material.icons.filled.CurrencyBitcoin
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Savings
 import androidx.compose.material.icons.filled.ShoppingBag
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -43,6 +42,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -52,8 +54,10 @@ import dev.tubolsillo.app.domain.model.AccountKind
 import dev.tubolsillo.app.domain.model.Institution
 import dev.tubolsillo.app.ui.components.ACCOUNT_PALETTE
 import dev.tubolsillo.app.ui.components.InstitutionLogoBadge
+import dev.tubolsillo.app.ui.components.PrimaryButton
 import dev.tubolsillo.app.ui.components.parseAccountColor
 import dev.tubolsillo.app.ui.theme.TubolsilloColors
+import dev.tubolsillo.app.ui.theme.TubolsilloShapes
 
 /**
  * Alta de cuenta, tarjeta o línea de crédito como hoja inferior a pantalla
@@ -129,7 +133,7 @@ fun AddAccountDialog(
                 }
                 KindOption("Tarjeta", Icons.Filled.CreditCard, kind == AccountKind.CREDIT_CARD) {
                     kind = AccountKind.CREDIT_CARD
-                    if (name.isBlank()) name = institution.displayName + " TDC"
+                    if (name.isBlank()) name = institution.displayName + " Tarjeta"
                 }
                 KindOption("Cashea", Icons.Filled.ShoppingBag, kind == AccountKind.BNPL) {
                     kind = AccountKind.BNPL
@@ -170,11 +174,11 @@ fun AddAccountDialog(
                             } else {
                                 if (kind == AccountKind.BNPL) kind = AccountKind.CHECKING
                                 if (kind == AccountKind.CREDIT_CARD && name.isBlank()) {
-                                    name = inst.displayName + " TDC"
+                                    name = inst.displayName + " Tarjeta"
                                 }
                             }
                         },
-                        shape = RoundedCornerShape(14.dp),
+                        shape = TubolsilloShapes.field,
                         color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
                         else TubolsilloColors.tileFill,
                         border = if (selected) {
@@ -216,7 +220,7 @@ fun AddAccountDialog(
                 label = {
                     Text(
                         if (institution == Institution.OTHER) "Nombre del banco o institución"
-                        else if (isDebt) "Nombre (ej. Bancaribe TDC)" else "Nombre (ej. Banesco principal)"
+                        else if (isDebt) "Nombre (ej. Bancaribe Tarjeta)" else "Nombre (ej. Banesco principal)"
                     )
                 },
                 singleLine = true,
@@ -285,21 +289,37 @@ fun AddAccountDialog(
 
             // Color: la cuenta se pinta en Inicio y en las gráficas.
             SectionLabel("Color")
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ACCOUNT_PALETTE.forEach { hex ->
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+            ) {
+                ACCOUNT_PALETTE.forEachIndexed { index, hex ->
                     val selected = colorHex == hex
-                    Surface(
-                        onClick = { colorHex = hex },
-                        shape = CircleShape,
-                        color = parseAccountColor(hex) ?: MaterialTheme.colorScheme.primary,
-                        border = if (selected) {
-                            androidx.compose.foundation.BorderStroke(
-                                2.5.dp,
-                                MaterialTheme.colorScheme.onSurface,
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .selectable(
+                                selected = selected,
+                                role = Role.RadioButton,
+                                onClick = { colorHex = hex },
                             )
-                        } else null,
-                        modifier = Modifier.size(if (selected) 30.dp else 26.dp),
-                    ) {}
+                            .semantics { contentDescription = "Color de la cuenta ${index + 1}" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(if (selected) 30.dp else 26.dp)
+                                .background(
+                                    parseAccountColor(hex) ?: MaterialTheme.colorScheme.primary,
+                                    CircleShape,
+                                )
+                                .then(
+                                    if (selected) {
+                                        Modifier.border(2.5.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                                    } else Modifier,
+                                ),
+                        )
+                    }
                 }
             }
 
@@ -311,7 +331,7 @@ fun AddAccountDialog(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onDismiss) { Text("Cancelar") }
                 Spacer(Modifier.width(8.dp))
-                Button(
+                PrimaryButton(
                     enabled = canSave,
                     modifier = Modifier.weight(1f),
                     onClick = {
@@ -352,7 +372,7 @@ private fun KindOption(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
+        shape = TubolsilloShapes.field,
         color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
         else TubolsilloColors.tileFill,
         border = if (selected) {
@@ -393,7 +413,7 @@ private fun SegmentedCodes(
             val isSelected = code == selected
             Surface(
                 onClick = { onSelect(code) },
-                shape = RoundedCornerShape(10.dp),
+                shape = TubolsilloShapes.chip,
                 color = if (isSelected) MaterialTheme.colorScheme.primary
                 else TubolsilloColors.tileFill,
             ) {

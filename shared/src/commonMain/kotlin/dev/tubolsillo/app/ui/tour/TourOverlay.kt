@@ -11,8 +11,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -31,6 +29,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.tubolsillo.app.ui.components.PrimaryButton
 
 /**
  * Tour de primer uso con "dimming zones": el fondo se oscurece y solo queda
@@ -63,7 +62,7 @@ fun TourOverlay(
             "pestaña para cambiar de pantalla."
         else -> "Cuando vinculas el portal de tu banco (Menú → Portales), la app busca " +
             "la cuenta por sus últimos dígitos y usa esa; si todavía no existe, la crea " +
-            "con el nombre y la moneda que publica el banco. También aplica a los SMS y " +
+            "con el nombre y la moneda que publica el banco. También aplica a las " +
             "notificaciones del banco."
     }
 
@@ -126,7 +125,7 @@ fun TourOverlay(
         )
 
         Surface(
-            shape = RoundedCornerShape(20.dp),
+            shape = dev.tubolsillo.app.ui.theme.TubolsilloShapes.card,
             color = MaterialTheme.colorScheme.surface,
             shadowElevation = 14.dp,
             modifier = Modifier
@@ -157,7 +156,7 @@ fun TourOverlay(
                 ) {
                     TextButton(onClick = onDone) { Text("Saltar") }
                     Box(modifier = Modifier.weight(1f))
-                    Button(
+                    PrimaryButton(
                         onClick = { if (step < 2) step++ else onDone() },
                     ) { Text(if (step < 2) "Siguiente" else "Entendido") }
                 }

@@ -13,6 +13,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import dev.tubolsillo.app.core.platform.dataStorePath
 import dev.tubolsillo.app.core.time.nowMillis
+import dev.tubolsillo.app.domain.backup.AutoBackupSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -32,13 +33,36 @@ data class RatesSnapshot(
     val bcvEurBs: Double,
     val p2pUsdtVes: Double,
     val fetchedAt: Long,
+    /** Día valor informado por el BCV ("yyyy-MM-dd"), si el endpoint lo trae. */
+    val bcvEffectiveDate: String? = null,
+    val bcvFetchedAt: Long = fetchedAt,
+    val p2pFetchedAt: Long = fetchedAt,
 )
+
+/**
+ * Lo que [RatesRefresher] necesita de los ajustes. La interfaz permite probar
+ * el refresco (y el arranque con fuente MANUAL) sin DataStore real.
+ */
+interface RatesStore {
+    suspend fun currentRateSource(): String
+    suspend fun currentRatesSnapshot(): RatesSnapshot?
+    val ratesHistory: StateFlow<Map<String, Map<String, Double>>>
+    suspend fun setRatesSnapshot(
+        bcvUsdBs: Double?,
+        bcvEurBs: Double?,
+        p2pUsdtVes: Double?,
+        bcvEffectiveDate: String? = null,
+        bcvFetchedAt: Long? = null,
+        p2pFetchedAt: Long? = null,
+    )
+    suspend fun recordRatesHistory(rates: Map<String, Double>, epochMs: Long = nowMillis())
+}
 
 /**
  * Ajustes no sensibles de la app (DataStore KMP, archivo por plataforma vía
  * [dataStorePath]). Los secretos (llaves Binance) van en SecretStore.
  */
-class SettingsRepository() {
+class SettingsRepository() : AutoBackupSettings, BudgetAlertStore, RatesStore {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -60,6 +84,9 @@ class SettingsRepository() {
         val BCV_USD_BS = doublePreferencesKey("rates_bcv_usd_bs")
         val BCV_EUR_BS = doublePreferencesKey("rates_bcv_eur_bs")
         val P2P_USDT_VES = doublePreferencesKey("rates_p2p_usdt_ves")
+        val BCV_EFFECTIVE_DATE = stringPreferencesKey("rates_bcv_effective_date")
+        val BCV_FETCHED_AT = longPreferencesKey("rates_bcv_fetched_at")
+        val P2P_FETCHED_AT = longPreferencesKey("rates_p2p_fetched_at")
         val HIDE_BALANCE = booleanPreferencesKey("hide_balance")
         // Última cuenta usada en cada dirección, para que el alta no arranque
         // siempre en la misma (o en Cashea, que es la primera por orden).
@@ -70,12 +97,24 @@ class SettingsRepository() {
         val SKIPPED_UPDATE = stringPreferencesKey("skipped_update_version")
         // Bloqueo de la app con huella o PIN del sistema.
         val APP_LOCK = booleanPreferencesKey("app_lock")
+        // Elección explícita de mostrar montos en los widgets. Ausente = se
+        // ocultan si el bloqueo de la app está activo.
+        val WIDGETS_SHOW_AMOUNTS = booleanPreferencesKey("widgets_show_amounts")
         // Tour con zonas iluminadas sobre Inicio; se muestra una vez.
         val TOUR_DONE = booleanPreferencesKey("tour_done")
         // Último "te queda para gastar" calculado en Inicio, para el widget.
         val SAFE_TO_SPEND = doublePreferencesKey("safe_to_spend_usd")
         val RATES_HISTORY = stringPreferencesKey("rates_history") // {"2026-11-03": {"VES":0.00112,"USD":1.0}}
         val RATES_FETCHED_AT = longPreferencesKey("rates_fetched_at")
+        // Respaldo automático: estado no sensible. La contraseña vive en SecretStore.
+        val AUTO_BACKUP_ENABLED = booleanPreferencesKey("auto_backup_enabled")
+        val AUTO_BACKUP_FREQUENCY = stringPreferencesKey("auto_backup_frequency") // DAILY | WEEKLY
+        val AUTO_BACKUP_TREE_URI = stringPreferencesKey("auto_backup_tree_uri")
+        val LAST_AUTO_BACKUP_AT = longPreferencesKey("last_auto_backup_at")
+        // Avisos de presupuesto: interruptor y claves ya notificadas por mes.
+        val BUDGET_ALERTS_ENABLED = booleanPreferencesKey("budget_alerts_enabled")
+        val BUDGET_ALERT_KEYS = stringPreferencesKey("budget_alert_keys")
+        val BUDGET_ALERTS_PRIMED = booleanPreferencesKey("budget_alerts_primed")
     }
 
     val rateSource: StateFlow<String> =
@@ -86,47 +125,87 @@ class SettingsRepository() {
         dataStore.edit { it[Keys.RATE_SOURCE] = source }
     }
 
+    /**
+     * Lectura directa del disco. El refresco puede correr antes de que el
+     * StateFlow tenga su primer valor, y en ese caso `.value` devolvería el
+     * "BCV" inicial aunque el usuario haya elegido MANUAL.
+     */
+    override suspend fun currentRateSource(): String =
+        dataStore.data.first()[Keys.RATE_SOURCE] ?: "BCV"
+
     /** Referencias del endpoint; null mientras no haya habido un fetch válido. */
     val ratesSnapshot: StateFlow<RatesSnapshot?> =
-        dataStore.data.map { prefs ->
-            val usd = prefs[Keys.BCV_USD_BS]
-            if (usd == null || usd <= 0.0) null
-            else RatesSnapshot(
-                bcvUsdBs = usd,
-                bcvEurBs = prefs[Keys.BCV_EUR_BS] ?: 0.0,
-                p2pUsdtVes = prefs[Keys.P2P_USDT_VES] ?: 0.0,
-                fetchedAt = prefs[Keys.RATES_FETCHED_AT] ?: 0L,
-            )
-        }.stateIn(scope, SharingStarted.Eagerly, null)
+        dataStore.data.map { prefs -> snapshotOf(prefs) }
+            .stateIn(scope, SharingStarted.Eagerly, null)
+
+    /** Lectura directa del disco: el refresco puede correr antes del primer flujo. */
+    override suspend fun currentRatesSnapshot(): RatesSnapshot? =
+        snapshotOf(dataStore.data.first())
+
+    private fun snapshotOf(prefs: Preferences): RatesSnapshot? {
+        val usd = prefs[Keys.BCV_USD_BS]
+        if (usd == null || usd <= 0.0) return null
+        val fetchedAt = prefs[Keys.RATES_FETCHED_AT] ?: 0L
+        return RatesSnapshot(
+            bcvUsdBs = usd,
+            bcvEurBs = prefs[Keys.BCV_EUR_BS] ?: 0.0,
+            p2pUsdtVes = prefs[Keys.P2P_USDT_VES] ?: 0.0,
+            fetchedAt = fetchedAt,
+            bcvEffectiveDate = prefs[Keys.BCV_EFFECTIVE_DATE],
+            bcvFetchedAt = prefs[Keys.BCV_FETCHED_AT] ?: fetchedAt,
+            p2pFetchedAt = prefs[Keys.P2P_FETCHED_AT] ?: fetchedAt,
+        )
+    }
 
     /**
      * Tasa (USD por unidad) aplicada cada día: {"2026-11-03": {"VES": 0.001124, "USD": 1.0}}.
      * Sirve para que las series históricas no se muevan cuando la tasa cambia.
      */
-    val ratesHistory: StateFlow<Map<String, Map<String, Double>>> =
+    override val ratesHistory: StateFlow<Map<String, Map<String, Double>>> =
         dataStore.data.map { prefs -> parseRatesHistory(prefs[Keys.RATES_HISTORY]) }
             .stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
-    /** Guarda la tasa del día (una entrada por día; se queda el último valor). */
-    suspend fun recordRatesHistory(rates: Map<String, Double>, epochMs: Long = nowMillis()) {
+    /**
+     * Guarda la tasa del día. Se fusiona con lo que ya hubiera para esa fecha:
+     * un fetch que sólo trae el paralelo no debe borrar el BCV guardado hoy.
+     *
+     * El key sigue siendo el día del fetch (no `fecha_valor_bcv`). UsdEquivalence
+     * y StatsRepository leen el histórico por día del movimiento; reindexarlo a
+     * la fecha valor cambiaría conversiones ya congeladas de movimientos viejos.
+     */
+    override suspend fun recordRatesHistory(rates: Map<String, Double>, epochMs: Long) {
         if (rates.isEmpty()) return
         val day = dayKey(epochMs)
         dataStore.edit { prefs ->
-            val current = parseRatesHistory(prefs[Keys.RATES_HISTORY]).toMutableMap()
-            current[day] = rates
+            val current = parseRatesHistory(prefs[Keys.RATES_HISTORY])
+            val merged = mergeRateHistoryDay(current, day, rates)
             // Se conserva un año para que el JSON no crezca sin control.
-            val trimmed = current.entries.sortedBy { it.key }.takeLast(366).associate { it.key to it.value }
+            val trimmed = merged.entries.sortedBy { it.key }.takeLast(366).associate { it.key to it.value }
             prefs[Keys.RATES_HISTORY] = encodeRatesHistory(trimmed)
         }
     }
 
-    suspend fun setRatesSnapshot(bcvUsdBs: Double?, bcvEurBs: Double?, p2pUsdtVes: Double?) {
+    override suspend fun setRatesSnapshot(
+        bcvUsdBs: Double?,
+        bcvEurBs: Double?,
+        p2pUsdtVes: Double?,
+        bcvEffectiveDate: String?,
+        bcvFetchedAt: Long?,
+        p2pFetchedAt: Long?,
+    ) {
         if (bcvUsdBs == null || bcvUsdBs <= 0.0) return
         dataStore.edit { prefs ->
+            val now = nowMillis()
             prefs[Keys.BCV_USD_BS] = bcvUsdBs
+            prefs[Keys.BCV_FETCHED_AT] = bcvFetchedAt ?: now
             if (bcvEurBs != null && bcvEurBs > 0.0) prefs[Keys.BCV_EUR_BS] = bcvEurBs
-            if (p2pUsdtVes != null && p2pUsdtVes > 0.0) prefs[Keys.P2P_USDT_VES] = p2pUsdtVes
-            prefs[Keys.RATES_FETCHED_AT] = nowMillis()
+            if (p2pUsdtVes != null && p2pUsdtVes > 0.0) {
+                prefs[Keys.P2P_USDT_VES] = p2pUsdtVes
+                prefs[Keys.P2P_FETCHED_AT] = p2pFetchedAt ?: now
+            }
+            if (!bcvEffectiveDate.isNullOrBlank()) prefs[Keys.BCV_EFFECTIVE_DATE] = bcvEffectiveDate
+            else prefs.remove(Keys.BCV_EFFECTIVE_DATE)
+            prefs[Keys.RATES_FETCHED_AT] = now
         }
     }
 
@@ -138,6 +217,10 @@ class SettingsRepository() {
         dataStore.edit { it[Keys.DARK_MODE] = mode }
     }
 
+    /** Lectura directa para widgets y receivers, sin depender del primer flujo. */
+    suspend fun currentDarkMode(): String =
+        dataStore.data.first()[Keys.DARK_MODE] ?: "SYSTEM"
+
     val accentColor: StateFlow<String> =
         dataStore.data.map { it[Keys.ACCENT_COLOR] ?: "JADE" }
             .stateIn(scope, SharingStarted.Eagerly, "JADE")
@@ -145,6 +228,10 @@ class SettingsRepository() {
     suspend fun setAccentColor(accentKey: String) {
         dataStore.edit { it[Keys.ACCENT_COLOR] = accentKey }
     }
+
+    /** Lectura directa para widgets y receivers. */
+    suspend fun currentAccentColor(): String =
+        dataStore.data.first()[Keys.ACCENT_COLOR] ?: "JADE"
 
     val onboardingDone: StateFlow<Boolean> =
         dataStore.data.map { it[Keys.ONBOARDING_DONE] ?: false }
@@ -212,6 +299,24 @@ class SettingsRepository() {
         dataStore.edit { it[Keys.APP_LOCK] = enabled }
     }
 
+    /** Null = el usuario no eligió; rige el default ligado al bloqueo. */
+    val widgetsShowAmounts: StateFlow<Boolean?> =
+        dataStore.data.map { it[Keys.WIDGETS_SHOW_AMOUNTS] }
+            .stateIn(scope, SharingStarted.Eagerly, null)
+
+    suspend fun setWidgetsShowAmounts(show: Boolean) {
+        dataStore.edit { it[Keys.WIDGETS_SHOW_AMOUNTS] = show }
+    }
+
+    /**
+     * Lectura directa para el widget: si el usuario no eligió, los montos se
+     * ocultan cuando el bloqueo está activo.
+     */
+    suspend fun showAmountsInWidgets(): Boolean {
+        val prefs = dataStore.data.first()
+        return prefs[Keys.WIDGETS_SHOW_AMOUNTS] ?: !(prefs[Keys.APP_LOCK] ?: false)
+    }
+
     /** Versión que el usuario pidió no volver a ver en el aviso de Inicio. */
     val skippedUpdateVersion: StateFlow<String?> =
         dataStore.data.map { it[Keys.SKIPPED_UPDATE] }
@@ -224,7 +329,100 @@ class SettingsRepository() {
         }
     }
 
+    val autoBackupEnabled: StateFlow<Boolean> =
+        dataStore.data.map { it[Keys.AUTO_BACKUP_ENABLED] ?: false }
+            .stateIn(scope, SharingStarted.Eagerly, false)
+
+    /** Lectura directa del disco, para no depender del primer valor del flujo. */
+    suspend fun isAutoBackupEnabled(): Boolean =
+        dataStore.data.first()[Keys.AUTO_BACKUP_ENABLED] ?: false
+
+    suspend fun setAutoBackupEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.AUTO_BACKUP_ENABLED] = enabled }
+    }
+
+    val autoBackupFrequency: StateFlow<String> =
+        dataStore.data.map { it[Keys.AUTO_BACKUP_FREQUENCY] ?: "WEEKLY" }
+            .stateIn(scope, SharingStarted.Eagerly, "WEEKLY")
+
+    suspend fun autoBackupFrequencyNow(): String =
+        dataStore.data.first()[Keys.AUTO_BACKUP_FREQUENCY] ?: "WEEKLY"
+
+    suspend fun setAutoBackupFrequency(frequency: String) {
+        dataStore.edit { it[Keys.AUTO_BACKUP_FREQUENCY] = frequency }
+    }
+
+    /** Carpeta elegida con el selector del sistema (SAF). Null si no hay. */
+    val autoBackupTreeUri: StateFlow<String?> =
+        dataStore.data.map { it[Keys.AUTO_BACKUP_TREE_URI] }
+            .stateIn(scope, SharingStarted.Eagerly, null)
+
+    /** Lectura directa del disco: el Worker puede arrancar antes del primer valor. */
+    suspend fun autoBackupTreeUriNow(): String? =
+        dataStore.data.first()[Keys.AUTO_BACKUP_TREE_URI]
+
+    suspend fun setAutoBackupTreeUri(uri: String?) {
+        dataStore.edit { prefs ->
+            if (uri == null) prefs.remove(Keys.AUTO_BACKUP_TREE_URI)
+            else prefs[Keys.AUTO_BACKUP_TREE_URI] = uri
+        }
+    }
+
+    val lastAutoBackupAt: StateFlow<Long?> =
+        dataStore.data.map { it[Keys.LAST_AUTO_BACKUP_AT] }
+            .stateIn(scope, SharingStarted.Eagerly, null)
+
+    override suspend fun setLastAutoBackupAt(epochMs: Long) {
+        dataStore.edit { it[Keys.LAST_AUTO_BACKUP_AT] = epochMs }
+    }
+
+    override val budgetAlertsEnabled: StateFlow<Boolean> =
+        dataStore.data.map { it[Keys.BUDGET_ALERTS_ENABLED] ?: true }
+            .stateIn(scope, SharingStarted.Eagerly, true)
+
+    suspend fun setBudgetAlertsEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.BUDGET_ALERTS_ENABLED] = enabled }
+    }
+
+    /** Claves "yyyy-MM:categoryId:nivel" que ya se avisaron. */
+    override suspend fun budgetAlertSentKeys(): Set<String> =
+        dataStore.data.first()[Keys.BUDGET_ALERT_KEYS]
+            ?.lineSequence()
+            ?.filter { it.isNotBlank() }
+            ?.toSet()
+            .orEmpty()
+
+    /**
+     * Guarda las claves del mes en curso y descarta las de meses anteriores.
+     * Se escribe aunque [keys] venga vacío: así también se limpia lo viejo.
+     */
+    override suspend fun recordBudgetAlertKeys(month: String, keys: Set<String>) {
+        val prefix = month + ":"
+        dataStore.edit { prefs ->
+            val kept = prefs[Keys.BUDGET_ALERT_KEYS]
+                ?.lineSequence()
+                ?.filter { it.startsWith(prefix) }
+                ?.toSet()
+                .orEmpty()
+            val merged = (kept + keys.filter { it.startsWith(prefix) }).toSortedSet()
+            if (merged.isEmpty()) prefs.remove(Keys.BUDGET_ALERT_KEYS)
+            else prefs[Keys.BUDGET_ALERT_KEYS] = merged.joinToString("\n")
+        }
+    }
+
+    /** Primer arranque del monitor: absorbe el estado sin avisar. */
+    override suspend fun budgetAlertsPrimed(): Boolean =
+        dataStore.data.first()[Keys.BUDGET_ALERTS_PRIMED] ?: false
+
+    override suspend fun setBudgetAlertsPrimed() {
+        dataStore.edit { it[Keys.BUDGET_ALERTS_PRIMED] = true }
+    }
+
     private fun dayKey(epochMs: Long): String {
+        // Se mantiene la zona del dispositivo a propósito: los históricos ya
+        // guardados se indexaron así. Pasarlos a America/Caracas (o cambiar la
+        // regla) alteraría la tasa usada por movimientos viejos cerca de
+        // medianoche; requeriría una migración versionada de datos.
         val date = kotlin.time.Instant.fromEpochMilliseconds(epochMs)
             .toLocalDateTime(kotlinx.datetime.TimeZone.currentSystemDefault()).date
         return date.toString()
@@ -255,3 +453,11 @@ class SettingsRepository() {
         return obj.toString()
     }
 }
+
+/** Fusiona las tasas de un día sin borrar las series que ya estaban guardadas. */
+internal fun mergeRateHistoryDay(
+    history: Map<String, Map<String, Double>>,
+    day: String,
+    rates: Map<String, Double>,
+): Map<String, Map<String, Double>> =
+    history.toMutableMap().apply { this[day] = this[day].orEmpty() + rates }

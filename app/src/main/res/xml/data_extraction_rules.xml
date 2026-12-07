@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  La base cifrada y el archivo con su clave no se respaldan ni se transfieren:
+  el Keystore que descifra la clave no viaja con la copia, así que restaurarla
+  dejaría una base imposible de abrir. allowBackup ya es false; esto lo deja
+  explícito también para la transferencia entre dispositivos.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="tubolsillo_secrets.xml" />
+        <exclude domain="sharedpref" path="tubolsillo_db_security.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="tubolsillo_secrets.xml" />
+        <exclude domain="sharedpref" path="tubolsillo_db_security.xml" />
+    </device-transfer>
+</data-extraction-rules>

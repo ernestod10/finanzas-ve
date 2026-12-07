@@ -1,26 +1,54 @@
 package dev.tubolsillo.app.domain.repo
 
+import dev.tubolsillo.app.core.platform.NoOpWidgetUpdater
+import dev.tubolsillo.app.core.platform.WidgetUpdater
 import dev.tubolsillo.app.core.time.nowMillis
 
+import androidx.room.Transactor
+import androidx.room.useWriterConnection
+import dev.tubolsillo.app.core.db.TubolsilloDatabase
+import dev.tubolsillo.app.core.db.dao.InstallmentDao
+import dev.tubolsillo.app.core.db.dao.PersonalLoanDao
+import dev.tubolsillo.app.core.db.dao.SavingsGoalDao
+import dev.tubolsillo.app.core.db.dao.SplitDao
 import dev.tubolsillo.app.core.db.dao.TagDao
 import dev.tubolsillo.app.core.db.dao.TransactionDao
 import dev.tubolsillo.app.core.db.dao.TransactionWithTags
+import dev.tubolsillo.app.core.db.dao.TransferPairDao
+import dev.tubolsillo.app.core.db.entity.InstallmentEntity
+import dev.tubolsillo.app.core.db.entity.PersonalLoanEntity
+import dev.tubolsillo.app.core.db.entity.PersonalLoanPaymentEntity
+import dev.tubolsillo.app.core.db.entity.SavingsContributionEntity
+import dev.tubolsillo.app.core.db.entity.TagEntity
 import dev.tubolsillo.app.core.db.entity.TransactionEntity
+import dev.tubolsillo.app.core.db.entity.TransactionSplitEntity
+import dev.tubolsillo.app.core.db.entity.TransferPairEntity
 import dev.tubolsillo.app.core.text.MerchantNormalizer
+import dev.tubolsillo.app.domain.model.InstallmentPaymentKind
+import dev.tubolsillo.app.domain.model.InstallmentStatus
+import dev.tubolsillo.app.domain.model.LoanStatus
 import dev.tubolsillo.app.domain.model.SourceType
 import dev.tubolsillo.app.domain.model.TransactionCategory
 import dev.tubolsillo.app.domain.model.TxStatus
 import dev.tubolsillo.app.domain.usecase.RateProvider
 import dev.tubolsillo.app.domain.usecase.RuleEngine
 import kotlinx.coroutines.flow.Flow
+import kotlin.math.abs
 
 class TransactionRepository(
     private val transactionDao: TransactionDao,
     private val tagDao: TagDao,
+    private val splitDao: SplitDao,
+    private val transferPairDao: TransferPairDao,
+    private val installmentDao: InstallmentDao,
+    private val savingsGoalDao: SavingsGoalDao,
+    private val personalLoanDao: PersonalLoanDao,
+    private val database: TubolsilloDatabase,
     private val ruleEngine: RuleEngine,
     private val rateProvider: RateProvider,
     private val accountRepository: AccountRepository,
     private val usdEquivalence: dev.tubolsillo.app.domain.usecase.UsdEquivalence,
+    private val widgetUpdater: WidgetUpdater = NoOpWidgetUpdater,
 ) {
 
     fun observeAll(): Flow<List<TransactionEntity>> = transactionDao.observeAll()
@@ -72,6 +100,7 @@ class TransactionRepository(
             )
         )
         applyRules(id, description, category)
+        runCatching { widgetUpdater.refresh() }
         return id
     }
 
@@ -147,17 +176,358 @@ class TransactionRepository(
                 currencyCode = previous.currency,
             )
         }
+        notifyWidgets()
+    }
+
+    /**
+     * Edición completa de un movimiento: descripción, monto, fecha y cuenta.
+     * Si es MANUAL, mover de cuenta revierte el saldo de la anterior y aplica
+     * el monto en la nueva; en la misma cuenta solo se ajusta la diferencia.
+     * Las cuentas deben compartir la moneda del movimiento.
+     */
+    suspend fun updateMovement(
+        id: Long,
+        description: String,
+        amountMinor: Long,
+        currencyCode: String,
+        occurredAt: Long,
+        accountId: Long,
+    ) {
+        val previous = transactionDao.getById(id) ?: return
+        val target = accountRepository.getById(accountId) ?: return
+        val usdEquiv = usdEquivalent(amountMinor, currencyCode, occurredAt)
+        inRoomTransaction {
+            transactionDao.update(
+                previous.copy(
+                    accountId = accountId,
+                    occurredAt = occurredAt,
+                    amountMinor = amountMinor,
+                    currency = currencyCode,
+                    description = description.trim(),
+                    usdEquivalentMinor = usdEquiv,
+                    updatedAt = nowMillis(),
+                )
+            )
+            if (previous.source == SourceType.MANUAL.key) {
+                if (previous.accountId != accountId) {
+                    accountRepository.applyTransactionDelta(
+                        accountId = previous.accountId,
+                        deltaMinor = -previous.amountMinor,
+                        currencyCode = previous.currency,
+                    )
+                    accountRepository.applyTransactionDelta(
+                        accountId = target.id,
+                        deltaMinor = amountMinor,
+                        currencyCode = currencyCode,
+                    )
+                } else if (previous.amountMinor != amountMinor) {
+                    accountRepository.applyTransactionDelta(
+                        accountId = target.id,
+                        deltaMinor = amountMinor - previous.amountMinor,
+                        currencyCode = currencyCode,
+                    )
+                }
+            }
+        }
+        notifyWidgets()
     }
 
     suspend fun delete(id: Long) {
         val previous = transactionDao.getById(id) ?: return
-        transactionDao.deleteById(id)
-        if (previous.source == SourceType.MANUAL.key) {
-            accountRepository.applyTransactionDelta(
-                accountId = previous.accountId,
-                deltaMinor = -previous.amountMinor,
-                currencyCode = previous.currency,
-            )
+        val pair = previous.transferPairId?.let { transferPairDao.getById(it) }
+        val otherId = pair?.let {
+            if (it.outTransactionId == id) it.inTransactionId else it.outTransactionId
+        }
+        val other = otherId?.let { transactionDao.getById(it) }
+        // Una transferencia creada en la app tiene las dos patas MANUAL: borrar
+        // una pata tiene que revertir y borrar la otra. En transferencias
+        // detectadas (banco/portal) la otra pata es un movimiento real y solo
+        // se desenlaza.
+        val deleteBothLegs = pair != null && other != null &&
+            previous.source == SourceType.MANUAL.key && other.source == SourceType.MANUAL.key
+        val paymentInstallments = buildList {
+            addAll(installmentDao.getByPaymentTxId(id))
+            if (otherId != null) addAll(installmentDao.getByPaymentTxId(otherId))
+        }.distinctBy { it.id }
+        if (paymentInstallments.isNotEmpty()) {
+            deletePaymentLegs(id, paymentInstallments)
+            notifyWidgets()
+            return
+        }
+
+        inRoomTransaction {
+            if (deleteBothLegs && otherId != null) {
+                installmentDao.getByTxId(otherId).forEach { installment ->
+                    installmentDao.updateStatus(installment.id, InstallmentStatus.SKIPPED.key)
+                }
+                removeTransaction(otherId)
+            } else if (pair != null && otherId != null) {
+                // La otra pata es real: se desenlaza y se elimina el par.
+                transactionDao.setTransferPair(otherId, null)
+            }
+            if (pair != null) transferPairDao.delete(pair.id)
+            // Una compra a cuotas borrada no puede dejar sus cuotas vivas:
+            // se marcan SKIPPED y viajan en el snapshot para el "Deshacer".
+            installmentDao.getByTxId(id).forEach { installment ->
+                installmentDao.updateStatus(installment.id, InstallmentStatus.SKIPPED.key)
+            }
+            // Si el movimiento era un aporte a una meta, se retira el aporte:
+            // archivar/deshacer la meta y borrar/restaurar el movimiento
+            // mantienen el mismo avance.
+            savingsGoalDao.deleteContributionByTxId(id)
+            // Un movimiento de préstamo no puede quedar apuntando a una fila
+            // borrada: el pago se elimina y el principal se desvincula.
+            personalLoanDao.getPaymentByTxId(id)?.let { payment ->
+                personalLoanDao.deletePayment(payment.id)
+                syncLoanStatus(payment.loanId)
+            }
+            personalLoanDao.getLoanByTxId(id)?.let { loan ->
+                personalLoanDao.updateMovement(loan.id, null, null)
+            }
+            removeTransaction(id)
+        }
+        notifyWidgets()
+    }
+
+    /** Al quitar un pago, un préstamo saldado vuelve a abrirse si queda saldo. */
+    private suspend fun syncLoanStatus(loanId: Long) {
+        val loan = personalLoanDao.getLoan(loanId) ?: return
+        if (loan.status != LoanStatus.SETTLED.key) return
+        val paid = personalLoanDao.getPayments(loanId).sumOf { abs(it.amountMinor) }
+        if (paid < loan.principalMinor) {
+            personalLoanDao.updateStatus(loanId, LoanStatus.OPEN.key)
         }
     }
+
+    /**
+     * Borra las dos patas de un pago de cuota. En LINKED se conserva el
+     * movimiento bancario y se le restaura la categoría; en REGISTERED se
+     * borran las dos porque ambas las creó la app.
+     */
+    private suspend fun deletePaymentLegs(id: Long, installments: List<InstallmentEntity>) {
+        inRoomTransaction {
+            installments.forEach { installment ->
+                val inTxId = installment.paymentTxId
+                val inTx = inTxId?.let { transactionDao.getById(it) }
+                if (inTx != null) {
+                    val pair = inTx.transferPairId?.let { transferPairDao.getById(it) }
+                    if (pair != null) {
+                        val otherId = if (pair.inTransactionId == inTx.id) {
+                            pair.outTransactionId
+                        } else {
+                            pair.inTransactionId
+                        }
+                        when (InstallmentPaymentKind.fromKey(installment.paymentKind)) {
+                            InstallmentPaymentKind.LINKED -> {
+                                if (inTx.id == id) {
+                                    transactionDao.setTransferPair(otherId, null)
+                                    installment.linkedPrevCategory?.let {
+                                        transactionDao.updateCategory(otherId, it)
+                                    }
+                                }
+                            }
+                            InstallmentPaymentKind.CAPTURED -> {
+                                // La otra pata (si existe) es un movimiento real:
+                                // se desenlaza, no se borra.
+                                if (otherId != id) transactionDao.setTransferPair(otherId, null)
+                            }
+                            else -> if (otherId != id) removeTransaction(otherId)
+                        }
+                        transferPairDao.delete(pair.id)
+                    }
+                    // CAPTURED es un movimiento real: solo se borra si el
+                    // usuario pidió borrar esa transacción.
+                    if (inTx.id != id &&
+                        InstallmentPaymentKind.fromKey(installment.paymentKind) !=
+                        InstallmentPaymentKind.CAPTURED
+                    ) {
+                        removeTransaction(inTx.id)
+                    }
+                }
+                installmentDao.clearPayment(installment.id)
+            }
+            removeTransaction(id)
+        }
+    }
+
+    /**
+     * Copia todo lo necesario para deshacer un borrado: la fila, sus etiquetas,
+     * el reparto en categorías y, si era una transferencia, su par. El saldo se
+     * revierte en [delete] y se reaplica en [restore].
+     */
+    suspend fun snapshotForDelete(id: Long): DeletedTransaction? {
+        val row = transactionDao.getWithTagsById(id) ?: return null
+        val pair = row.transaction.transferPairId?.let { transferPairDao.getById(it) }
+        val otherId = pair?.let {
+            if (it.outTransactionId == id) it.inTransactionId else it.outTransactionId
+        }
+        val paymentInstallments = buildList {
+            addAll(installmentDao.getByPaymentTxId(id))
+            if (otherId != null) addAll(installmentDao.getByPaymentTxId(otherId))
+        }.distinctBy { it.id }
+        val relatedTransactions = mutableListOf<TransactionEntity>()
+        val relatedPairs = mutableListOf<TransferPairEntity>()
+        // [delete] borra las dos patas cuando ambas las creó la app: el
+        // snapshot tiene que llevarse también la otra para poder deshacer.
+        val other = otherId?.let { transactionDao.getById(it) }
+        if (pair != null && other != null &&
+            row.transaction.source == SourceType.MANUAL.key &&
+            other.source == SourceType.MANUAL.key &&
+            paymentInstallments.isEmpty()
+        ) {
+            relatedTransactions += other
+        }
+        paymentInstallments.forEach { installment ->
+            val inTxId = installment.paymentTxId ?: return@forEach
+            val inTx = transactionDao.getById(inTxId) ?: return@forEach
+            val paymentPair = inTx.transferPairId?.let { transferPairDao.getById(it) }
+            if (paymentPair != null) {
+                relatedPairs += paymentPair
+                val other = if (paymentPair.inTransactionId == inTx.id) {
+                    paymentPair.outTransactionId
+                } else {
+                    paymentPair.inTransactionId
+                }
+                val kind = InstallmentPaymentKind.fromKey(installment.paymentKind)
+                val preserved = kind == InstallmentPaymentKind.LINKED ||
+                    kind == InstallmentPaymentKind.CAPTURED
+                if ((!preserved || other == id) && other != id) {
+                    transactionDao.getById(other)?.let { relatedTransactions += it }
+                }
+            }
+            if (inTx.id != id &&
+                InstallmentPaymentKind.fromKey(installment.paymentKind) !=
+                InstallmentPaymentKind.CAPTURED
+            ) {
+                relatedTransactions += inTx
+            }
+        }
+        val installments = (installmentDao.getByTxId(id) + paymentInstallments)
+            .distinctBy { it.id }
+        val loanPayment = personalLoanDao.getPaymentByTxId(id)
+        return DeletedTransaction(
+            transaction = row.transaction,
+            tags = row.tags,
+            splits = row.splits,
+            transferPair = pair,
+            installments = installments,
+            savingsContribution = savingsGoalDao.getContributionByTxId(id),
+            relatedTransactions = relatedTransactions.distinctBy { it.id },
+            relatedPairs = relatedPairs.distinctBy { it.id },
+            personalLoan = personalLoanDao.getLoanByTxId(id),
+            loanPayment = loanPayment,
+            loanForPayment = loanPayment?.let { personalLoanDao.getLoan(it.loanId) },
+        )
+    }
+
+    private suspend fun removeTransaction(transactionId: Long) {
+        val tx = transactionDao.getById(transactionId) ?: return
+        splitDao.deleteForTx(tx.id)
+        tagDao.unlinkAll(tx.id)
+        if (tx.source == SourceType.MANUAL.key) {
+            accountRepository.applyTransactionDelta(tx.accountId, -tx.amountMinor, tx.currency)
+        }
+        transactionDao.deleteById(tx.id)
+    }
+
+    /** Reinserta un movimiento borrado con su mismo id y sus relaciones. */
+    suspend fun restore(deleted: DeletedTransaction) {
+        val tx = deleted.transaction
+        inRoomTransaction {
+            // Si la fila ya volvió (mismo id o dedupKey), no se toca el saldo.
+            if (transactionDao.insert(tx) != -1L) {
+                deleted.relatedTransactions.forEach { related ->
+                    if (transactionDao.insert(related) != -1L) {
+                        if (related.source == SourceType.MANUAL.key) {
+                            accountRepository.applyTransactionDelta(
+                                accountId = related.accountId,
+                                deltaMinor = related.amountMinor,
+                                currencyCode = related.currency,
+                            )
+                        }
+                    }
+                }
+                val pairs = (listOfNotNull(deleted.transferPair) + deleted.relatedPairs)
+                    .distinctBy { it.id }
+                pairs.forEach { pair ->
+                    transferPairDao.upsertAll(listOf(pair))
+                    transactionDao.setTransferPair(pair.outTransactionId, pair.id)
+                    transactionDao.setTransferPair(pair.inTransactionId, pair.id)
+                }
+                deleted.tags.forEach { tag -> tagDao.link(tx.id, tag.id) }
+                if (deleted.splits.isNotEmpty()) splitDao.insertAll(deleted.splits)
+                // Las cuotas no se borraron: se devuelve su fila original
+                // (estado, vínculo de pago y categoría previa incluidos).
+                installmentDao.upsertAll(deleted.installments)
+                deleted.savingsContribution?.let { contribution ->
+                    savingsGoalDao.upsertContributions(listOf(contribution))
+                }
+                // Deshacer un borrado de préstamo: se devuelve el vínculo del
+                // principal, la fila del pago y el estado que tenía el préstamo.
+                deleted.personalLoan?.let { personalLoanDao.upsertLoans(listOf(it)) }
+                deleted.loanPayment?.let { personalLoanDao.upsertPayments(listOf(it)) }
+                deleted.loanForPayment?.let { personalLoanDao.upsertLoans(listOf(it)) }
+                deleted.installments.forEach { installment ->
+                    if (installment.paymentKind == InstallmentPaymentKind.LINKED.key &&
+                        installment.paymentTxId != null
+                    ) {
+                        pairs.firstOrNull {
+                            it.inTransactionId == installment.paymentTxId ||
+                                it.outTransactionId == installment.paymentTxId
+                        }?.let { pair ->
+                            val bankId = if (pair.inTransactionId == installment.paymentTxId) {
+                                pair.outTransactionId
+                            } else {
+                                pair.inTransactionId
+                            }
+                            transactionDao.updateCategory(bankId, TransactionCategory.TRANSFER.key)
+                        }
+                    }
+                }
+                if (tx.source == SourceType.MANUAL.key) {
+                    accountRepository.applyTransactionDelta(
+                        accountId = tx.accountId,
+                        deltaMinor = tx.amountMinor,
+                        currencyCode = tx.currency,
+                    )
+                }
+            }
+        }
+        notifyWidgets()
+    }
+
+    /** Los widgets leen la base aparte; se les avisa después de mutar. */
+    private suspend fun notifyWidgets() {
+        runCatching { widgetUpdater.refresh() }
+    }
+
+    /**
+     * Transacción sobre la conexión del driver (BundledSQLiteDriver). La
+     * `withTransaction` de Android exige un SupportSQLiteOpenHelper que esta
+     * app no configura; esta es la variante KMP equivalente.
+     */
+    private suspend fun <T> inRoomTransaction(block: suspend () -> T): T =
+        database.useWriterConnection { transactor ->
+            transactor.withTransaction(Transactor.SQLiteTransactionType.IMMEDIATE) { block() }
+        }
 }
+
+/** Instantánea de un movimiento borrado para el "Deshacer" de la snackbar. */
+data class DeletedTransaction(
+    val transaction: TransactionEntity,
+    val tags: List<TagEntity>,
+    val splits: List<TransactionSplitEntity>,
+    val transferPair: TransferPairEntity? = null,
+    val installments: List<InstallmentEntity> = emptyList(),
+    /** Aporte a una meta de ahorro asociado al movimiento borrado. */
+    val savingsContribution: SavingsContributionEntity? = null,
+    /** Otras patas/anulaciones que se borraron junto con el movimiento principal. */
+    val relatedTransactions: List<TransactionEntity> = emptyList(),
+    val relatedPairs: List<TransferPairEntity> = emptyList(),
+    /** Préstamo cuyo movimiento principal es este (se desvincula al borrar). */
+    val personalLoan: PersonalLoanEntity? = null,
+    /** Pago de préstamo vinculado a este movimiento. */
+    val loanPayment: PersonalLoanPaymentEntity? = null,
+    /** Estado del préstamo antes de borrar el pago; se restaura al deshacer. */
+    val loanForPayment: PersonalLoanEntity? = null,
+)

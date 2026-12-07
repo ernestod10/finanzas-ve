@@ -172,4 +172,80 @@ class MigrationTest {
         )
     }
 
+    @Test
+    fun `v10 a v11 agrega el vinculo del pago de la cuota`() {
+        val conn = connection()
+        conn.exec(
+            "CREATE TABLE `installments` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`accountId` INTEGER NOT NULL, `dueAt` INTEGER NOT NULL, " +
+                "`amountMinor` INTEGER NOT NULL, `currency` TEXT NOT NULL, " +
+                "`status` TEXT NOT NULL, `txId` INTEGER)"
+        )
+        conn.exec(
+            "INSERT INTO installments (accountId, dueAt, amountMinor, currency, status, txId) " +
+                "VALUES (1, 2000, 3000, 'USD', 'PENDING', NULL)"
+        )
+
+        TubolsilloDatabase.MIGRATION_10_11.migrate(conn)
+
+        val cols = conn.columns("installments")
+        assertTrue(cols.containsAll(listOf("paymentTxId", "paymentKind", "linkedPrevCategory")))
+        conn.prepare(
+            "SELECT amountMinor, paymentTxId, paymentKind, linkedPrevCategory FROM installments"
+        ).use { st ->
+            assertTrue(st.step())
+            assertEquals(3000L, st.getLong(0))
+            assertTrue(st.isNull(1))
+            assertTrue(st.isNull(2))
+            assertTrue(st.isNull(3))
+        }
+    }
+
+    @Test
+    fun `v11 a v12 crea los prestamos personales y sus pagos`() {
+        val conn = connection()
+        TubolsilloDatabase.MIGRATION_11_12.migrate(conn)
+        assertEquals(
+            listOf(
+                "id", "direction", "personName", "principalMinor", "currency", "startedAt",
+                "dueAt", "note", "status", "createdAt", "archived", "txId", "linkedPrevCategory",
+            ),
+            conn.columns("personal_loans"),
+        )
+        assertEquals(
+            listOf(
+                "id", "loanId", "amountMinor", "currency", "paidAt", "txId", "note",
+                "linkedPrevCategory",
+            ),
+            conn.columns("personal_loan_payments"),
+        )
+        conn.prepare("PRAGMA index_list(`personal_loan_payments`)").use { st ->
+            var found = false
+            while (st.step()) {
+                if (st.getText(1) == "index_personal_loan_payments_loanId") found = true
+            }
+            assertTrue(found)
+        }
+    }
+
+    @Test
+    fun `v10 a v12 encadena el vinculo del pago y los prestamos`() {
+        val conn = connection()
+        conn.exec(
+            "CREATE TABLE `installments` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`accountId` INTEGER NOT NULL, `dueAt` INTEGER NOT NULL, " +
+                "`amountMinor` INTEGER NOT NULL, `currency` TEXT NOT NULL, " +
+                "`status` TEXT NOT NULL, `txId` INTEGER)"
+        )
+        TubolsilloDatabase.MIGRATION_10_11.migrate(conn)
+        TubolsilloDatabase.MIGRATION_11_12.migrate(conn)
+
+        assertTrue(
+            conn.columns("installments")
+                .containsAll(listOf("paymentTxId", "paymentKind", "linkedPrevCategory")),
+        )
+        assertTrue(conn.columns("personal_loans").contains("principalMinor"))
+        assertTrue(conn.columns("personal_loan_payments").contains("loanId"))
+    }
+
 }

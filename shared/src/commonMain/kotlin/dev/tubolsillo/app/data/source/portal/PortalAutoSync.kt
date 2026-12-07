@@ -6,6 +6,10 @@ import dev.tubolsillo.app.core.platform.PortalGateway
 import dev.tubolsillo.app.core.time.nowMillis
 import dev.tubolsillo.app.domain.model.Institution
 import dev.tubolsillo.app.domain.repo.SettingsRepository
+import dev.tubolsillo.app.domain.repo.SyncHealthRepository
+import dev.tubolsillo.app.domain.repo.SyncHealthSources
+import dev.tubolsillo.app.domain.usecase.BudgetAlertMonitor
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -21,6 +25,8 @@ class PortalAutoSync(
     private val gateway: PortalGateway,
     private val importer: PortalImporter,
     private val settings: SettingsRepository,
+    private val syncHealth: SyncHealthRepository,
+    private val budgetAlertMonitor: BudgetAlertMonitor,
 ) {
     private val mutex = Mutex()
     private var ranThisProcess = false
@@ -34,8 +40,11 @@ class PortalAutoSync(
             // Dar tiempo a que MainActivity quede registrada en primer plano.
             delay(1_500)
             for (institution in candidates()) {
-                runCatching { syncOne(institution) }
+                syncSafely(institution)
             }
+            // Los movimientos ya están en Room: evaluar sin esperar el debounce
+            // cubre el caso de que el proceso muera al cerrar la app.
+            runCatching { budgetAlertMonitor.evaluateNow() }
         }
     }
 
@@ -47,8 +56,9 @@ class PortalAutoSync(
     suspend fun refreshNow() {
         mutex.withLock {
             for (institution in candidates(ignoreInterval = true)) {
-                runCatching { syncOne(institution) }
+                syncSafely(institution)
             }
+            runCatching { budgetAlertMonitor.evaluateNow() }
         }
     }
 
@@ -65,17 +75,43 @@ class PortalAutoSync(
         }
     }
 
+    /** Un banco que falla no detiene a los demás; la cancelación sí se propaga. */
+    private suspend fun syncSafely(institution: Institution) {
+        try {
+            syncOne(institution)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Ya quedó registrado en la salud de la fuente.
+        }
+    }
+
     private suspend fun syncOne(institution: Institution) {
         val link = secretStore.portalLink(institution.key) ?: return
         val recipe = PortalRecipes.forInstitution(institution) ?: return
-        when (val result = gateway.fetch(institution.key, link.movementsUrl)) {
-            is PortalFetchResult.Success -> {
-                val now = nowMillis()
-                val mapped = PortalRowMapper.map(result.payload, recipe, now)
-                importer.import(recipe, mapped)
-                secretStore.savePortalLink(institution.key, link.copy(lastSyncAtMs = now))
+        val source = SyncHealthSources.portal(institution.key)
+        syncHealth.recordAttempt(source)
+        try {
+            when (val result = gateway.fetch(institution.key, link.movementsUrl)) {
+                is PortalFetchResult.Success -> {
+                    val now = nowMillis()
+                    val mapped = PortalRowMapper.map(result.payload, recipe, now)
+                    importer.import(recipe, mapped)
+                    secretStore.savePortalLink(institution.key, link.copy(lastSyncAtMs = now))
+                    syncHealth.recordSuccess(source)
+                }
+                PortalFetchResult.NeedsRelink ->
+                    syncHealth.recordFailure(source, "La sesión del portal expiró. Vuelve a vincular el banco.")
+                PortalFetchResult.Cancelled ->
+                    syncHealth.recordFailure(source, "La consulta se canceló antes de terminar.")
+                is PortalFetchResult.Failed ->
+                    syncHealth.recordFailure(source, result.reason)
             }
-            else -> Unit
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            syncHealth.recordFailure(source, e.message ?: "Error consultando el portal.")
+            throw e
         }
     }
 

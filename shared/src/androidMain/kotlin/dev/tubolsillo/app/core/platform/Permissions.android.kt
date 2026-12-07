@@ -4,7 +4,9 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -30,27 +32,32 @@ import kotlinx.coroutines.withContext
 @Volatile
 private var cachedPermissionState: PermissionState? = null
 
-private fun readPermissionState(context: Context): PermissionState = PermissionState(
-    postNotifications = if (Build.VERSION.SDK_INT >= 33) {
-        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
-            PackageManager.PERMISSION_GRANTED
-    } else true,
-    notificationListener = NotificationManagerCompat.getEnabledListenerPackages(context)
-        .contains(context.packageName),
-).also { cachedPermissionState = it }
+private fun readPermissionState(context: Context): PermissionState {
+    val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+    return PermissionState(
+        postNotifications = if (Build.VERSION.SDK_INT >= 33) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+        } else true,
+        notificationListener = NotificationManagerCompat.getEnabledListenerPackages(context)
+            .contains(context.packageName),
+        batteryUnrestricted = powerManager.isIgnoringBatteryOptimizations(context.packageName),
+    ).also { cachedPermissionState = it }
+}
 
+/**
+ * Estado compartido por los lectores. Devuelve además la función de refresco
+ * para que las acciones puedan re-evaluar después de un diálogo del sistema.
+ */
 @Composable
-actual fun rememberPermissionActions(): PermissionActions {
+private fun rememberPermissionSnapshot(): Pair<PermissionState, () -> Unit> {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var state by remember {
         mutableStateOf(
-            cachedPermissionState ?: PermissionState(
-                postNotifications = false,
-                notificationListener = false,
-            )
+            cachedPermissionState ?: PermissionState()
         )
     }
 
@@ -74,12 +81,17 @@ actual fun rememberPermissionActions(): PermissionActions {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val smsLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { refreshAsync() }
+    return state to { refreshAsync() }
+}
+
+@Composable
+actual fun rememberPermissionActions(): PermissionActions {
+    val context = LocalContext.current
+    val (state, refresh) = rememberPermissionSnapshot()
+
     val notifLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { refreshAsync() }
+    ) { refresh() }
 
     val currentState by rememberUpdatedState(state)
 
@@ -95,6 +107,19 @@ actual fun rememberPermissionActions(): PermissionActions {
                 Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
+        },
+        requestBatteryUnrestricted = {
+            val direct = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                .setData(Uri.parse("package:" + context.packageName))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { context.startActivity(direct) }.onFailure {
+                runCatching {
+                    context.startActivity(
+                        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                }
+            }
         },
     )
 }
