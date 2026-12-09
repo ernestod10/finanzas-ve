@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import dev.tubolsillo.app.domain.receipts.BnplProvider
 import dev.tubolsillo.app.domain.receipts.BnplScreenshotParser
 import dev.tubolsillo.app.domain.receipts.ParsedBnplDebt
+import dev.tubolsillo.app.domain.repo.SettingsRepository
 import dev.tubolsillo.app.domain.usecase.ImportBnplDebt
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,6 +18,7 @@ import kotlinx.coroutines.launch
  */
 class ScreenshotImportViewModel(
     private val importer: ImportBnplDebt,
+    private val settings: SettingsRepository,
 ) : ViewModel() {
 
     /** Deuda revisable: el comercio se puede corregir antes de importar. */
@@ -98,6 +100,11 @@ class ScreenshotImportViewModel(
                     )
                 }
                 _imported.value = results
+                // Ubii se oculta por defecto: al importar su deuda se activa
+                // para que el usuario la vea en Créditos sin pasos extra.
+                if (drafts.any { it.parsed.provider == BnplProvider.UBII }) {
+                    runCatching { settings.setUbiiEnabled(true) }
+                }
                 _debts.value = emptyList()
                 _needsDetail.value = false
                 _message.value = null

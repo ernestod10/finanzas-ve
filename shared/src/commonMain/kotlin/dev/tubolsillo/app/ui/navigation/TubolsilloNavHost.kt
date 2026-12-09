@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.Color
 import dev.tubolsillo.app.ui.components.QuickActionItem
 import dev.tubolsillo.app.ui.dashboard.AddAccountDialog
 import dev.tubolsillo.app.domain.model.AccountKind
+import dev.tubolsillo.app.domain.model.Institution
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
@@ -73,6 +74,7 @@ import dev.tubolsillo.app.ui.classifier.ClassifierScreen
 import dev.tubolsillo.app.ui.savings.SavingsScreen
 import dev.tubolsillo.app.ui.loans.LoansScreen
 import dev.tubolsillo.app.ui.credits.CreditsScreen
+import dev.tubolsillo.app.ui.credits.PurchasesScreen
 import dev.tubolsillo.app.ui.settings.AiModelScreen
 import dev.tubolsillo.app.ui.settings.BinanceSettingsScreen
 import dev.tubolsillo.app.ui.settings.RatesScreen
@@ -113,6 +115,8 @@ object Routes {
     const val PORTAL = "portal"
     const val AI_MODEL = "ai_model"
     const val CREDITS = "credits"
+    const val CASHEA = "cashea_purchases"
+    const val UBII = "ubii_purchases"
     const val CLASSIFIER = "classifier"
     const val SAVINGS = "savings"
     const val LOANS = "loans"
@@ -448,6 +452,31 @@ fun TubolsilloNavHost(
                 CreditsScreen(
                     onBack = { navController.popBackStack() },
                     onOpenAccount = { id -> navController.navigate(Routes.account(id)) },
+                    onOpenPurchases = { institution ->
+                        val route = when (institution) {
+                            Institution.UBII -> Routes.UBII
+                            else -> Routes.CASHEA
+                        }
+                        navController.navigate(route)
+                    },
+                )
+            }
+            composable(Routes.CASHEA) {
+                PurchasesScreen(
+                    institution = Institution.CASHEA,
+                    onBack = { navController.popBackStack() },
+                    onImportScreenshot = {
+                        navController.navigate(Routes.SCREENSHOT_IMPORT)
+                    },
+                )
+            }
+            composable(Routes.UBII) {
+                PurchasesScreen(
+                    institution = Institution.UBII,
+                    onBack = { navController.popBackStack() },
+                    onImportScreenshot = {
+                        navController.navigate(Routes.SCREENSHOT_IMPORT)
+                    },
                 )
             }
             composable(

@@ -115,6 +115,8 @@ class SettingsRepository() : AutoBackupSettings, BudgetAlertStore, RatesStore {
         val BUDGET_ALERTS_ENABLED = booleanPreferencesKey("budget_alerts_enabled")
         val BUDGET_ALERT_KEYS = stringPreferencesKey("budget_alert_keys")
         val BUDGET_ALERTS_PRIMED = booleanPreferencesKey("budget_alerts_primed")
+        // Ubii: sus compras a cuotas solo se muestran si el usuario las activa.
+        val UBII_ENABLED = booleanPreferencesKey("ubii_enabled")
     }
 
     val rateSource: StateFlow<String> =
@@ -416,6 +418,14 @@ class SettingsRepository() : AutoBackupSettings, BudgetAlertStore, RatesStore {
 
     override suspend fun setBudgetAlertsPrimed() {
         dataStore.edit { it[Keys.BUDGET_ALERTS_PRIMED] = true }
+    }
+
+    val ubiiEnabled: StateFlow<Boolean> =
+        dataStore.data.map { it[Keys.UBII_ENABLED] ?: false }
+            .stateIn(scope, SharingStarted.Eagerly, false)
+
+    suspend fun setUbiiEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.UBII_ENABLED] = enabled }
     }
 
     private fun dayKey(epochMs: Long): String {

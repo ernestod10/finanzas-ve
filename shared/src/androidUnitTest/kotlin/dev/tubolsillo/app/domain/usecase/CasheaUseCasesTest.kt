@@ -15,6 +15,8 @@ import dev.tubolsillo.app.domain.model.Institution
 import dev.tubolsillo.app.domain.model.InstallmentPaymentKind
 import dev.tubolsillo.app.domain.model.SourceType
 import dev.tubolsillo.app.domain.model.TransactionCategory
+import dev.tubolsillo.app.domain.receipts.BnplProvider
+import dev.tubolsillo.app.domain.receipts.PendingInstallment
 import dev.tubolsillo.app.domain.repo.AccountRepository
 import dev.tubolsillo.app.domain.repo.TransactionRepository
 import dev.tubolsillo.app.domain.usecase.RateProvider
@@ -443,6 +445,57 @@ class CasheaUseCasesTest {
             assertEquals(5, db.transactionDao().observeAll().first().size)
             val restored = db.installmentDao().getByTxId(result.purchaseTransactionId)
             assertEquals("PAID", restored.first { it.amountMinor == 2_666L }.status)
+            assertEquals(2, restored.count { it.status == "PENDING" })
+        }
+    }
+
+    @Test
+    fun `anular una deuda importada con parte pagada deja la linea en cero y se restaura`() {
+        runBlocking {
+            val db = newDb()
+            val import = ImportBnplDebt(
+                accountRepository = accountRepository(db),
+                transactionDao = db.transactionDao(),
+                installmentDao = db.installmentDao(),
+                database = db,
+                converter = FixedConverter(),
+            )
+            val result = import.execute(
+                provider = BnplProvider.CASHEA,
+                merchant = "Zapatos",
+                totalMinor = 10_000L,
+                currencyCode = "USD",
+                occurredAt = 1_000L,
+                pendingInstallments = listOf(
+                    PendingInstallment(dueAtMillis = 2_000L, amountMinor = 2_000L),
+                    PendingInstallment(dueAtMillis = 3_000L, amountMinor = 2_000L),
+                ),
+            )
+            val casheaId = result.accountId
+            val paidId = assertNotNull(result.paidTransactionId)
+            // 10.000 de deuda menos 6.000 de parte pagada.
+            assertEquals(-4_000L, db.accountDao().getById(casheaId)!!.lastBalanceMinor)
+
+            val cancel = CancelCasheaPurchase(
+                accountRepository = accountRepository(db),
+                transactionDao = db.transactionDao(),
+                transferPairDao = db.transferPairDao(),
+                installmentDao = db.installmentDao(),
+                tagDao = db.tagDao(),
+                splitDao = db.splitDao(),
+                database = db,
+            )
+            val snapshot = assertNotNull(cancel.cancel(result.purchaseTransactionId))
+
+            assertEquals(0L, db.accountDao().getById(casheaId)!!.lastBalanceMinor)
+            assertNull(db.transactionDao().getById(paidId))
+            assertTrue(db.transactionDao().observeAll().first().isEmpty())
+
+            transactionRepository(db).restore(snapshot)
+
+            assertEquals(-4_000L, db.accountDao().getById(casheaId)!!.lastBalanceMinor)
+            assertNotNull(db.transactionDao().getById(paidId))
+            val restored = db.installmentDao().getByTxId(result.purchaseTransactionId)
             assertEquals(2, restored.count { it.status == "PENDING" })
         }
     }
