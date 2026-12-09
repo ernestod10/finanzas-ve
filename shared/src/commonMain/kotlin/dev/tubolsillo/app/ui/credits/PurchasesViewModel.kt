@@ -1,7 +1,10 @@
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+
 package dev.tubolsillo.app.ui.credits
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.tubolsillo.app.core.db.dao.TransactionWithTags
 import dev.tubolsillo.app.core.db.entity.AccountEntity
 import dev.tubolsillo.app.core.money.AmountNormalizer
 import dev.tubolsillo.app.domain.model.AccountKind
@@ -26,6 +29,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -48,13 +53,17 @@ class PurchasesViewModel(
      * Cuenta BNPL de esta institución, aunque esté saldada y ya no aparezca en
      * el overview. Así no se crea una segunda cuenta al volver a comprar.
      */
-    private val accountId: StateFlow<Long?> = accountRepository.observeActive()
+    val account: StateFlow<AccountEntity?> = accountRepository.observeActive()
         .map { accounts ->
             accounts.firstOrNull {
                 it.institution == institutionKey &&
                     AccountKind.fromKey(it.kind) == AccountKind.BNPL
-            }?.id
+            }
         }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    private val accountId: StateFlow<Long?> = account
+        .map { it?.id }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private val creditItem: StateFlow<CreditItem?> = combine(
@@ -68,6 +77,13 @@ class PurchasesViewModel(
 
     val purchases: StateFlow<List<PurchaseGroup>> = creditItem
         .map { credit -> credit?.let { PurchasesBuilder.build(it) } ?: emptyList() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val transactions: StateFlow<List<TransactionWithTags>> = accountId
+        .flatMapLatest { id ->
+            if (id == null) flowOf(emptyList())
+            else transactionRepository.observeWithTagsByAccount(id)
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** Solo cuentas líquidas: una deuda no paga otra deuda. */

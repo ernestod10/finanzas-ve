@@ -43,6 +43,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,12 +64,15 @@ import dev.tubolsillo.app.ui.components.AmountField
 import dev.tubolsillo.app.ui.components.ConfirmDeleteDialog
 import dev.tubolsillo.app.ui.components.EmptyState
 import dev.tubolsillo.app.ui.components.GroupHeader
+import dev.tubolsillo.app.ui.components.GroupedGroup
 import dev.tubolsillo.app.ui.components.IOSScreen
 import dev.tubolsillo.app.ui.components.LocalSnackbar
 import dev.tubolsillo.app.ui.components.PrimaryButton
 import dev.tubolsillo.app.ui.components.SecondaryButton
+import dev.tubolsillo.app.ui.components.SegmentedTabs
 import dev.tubolsillo.app.ui.components.ThinBar
 import dev.tubolsillo.app.ui.components.TubolsilloCard
+import dev.tubolsillo.app.ui.components.TxRow
 import dev.tubolsillo.app.ui.components.dayMonthLabel
 import dev.tubolsillo.app.ui.components.formatDate
 import dev.tubolsillo.app.ui.theme.TNUM
@@ -87,11 +91,15 @@ fun PurchasesScreen(
     institution: Institution,
     onBack: () -> Unit,
     onImportScreenshot: () -> Unit,
+    onOpenAccount: (Long) -> Unit = {},
     viewModel: PurchasesViewModel = koinViewModel { parametersOf(institution.key) },
 ) {
     val item by viewModel.item.collectAsState()
     val purchases by viewModel.purchases.collectAsState()
+    val account by viewModel.account.collectAsState()
+    val transactions by viewModel.transactions.collectAsState()
     val liquidAccounts by viewModel.liquidAccounts.collectAsState()
+    var tab by rememberSaveable { mutableStateOf(0) }
     var showAdd by remember { mutableStateOf(false) }
     var paying by remember { mutableStateOf<PayTarget?>(null) }
     var deleting by remember { mutableStateOf<PurchaseGroup?>(null) }
@@ -140,43 +148,85 @@ fun PurchasesScreen(
                 onNewPurchase = { showAdd = true },
             )
         }
+        item(key = "tabs") {
+            SegmentedTabs(
+                items = listOf("Compras", "Cuenta"),
+                selectedIndex = tab,
+                onSelect = { tab = it },
+                modifier = Modifier.padding(horizontal = 8.dp),
+            )
+        }
 
-        if (purchases.isEmpty()) {
-            item(key = "vacio") {
-                EmptyState(
-                    title = "Sin compras a cuotas",
-                    text = "Agrega una compra con su total y sus cuotas para seguir lo que falta pagar.",
-                )
-            }
-        } else {
-            item(key = "compras-h") { GroupHeader("Compras") }
-            items(
-                items = purchases,
-                key = { group -> group.purchaseTxId?.toString() ?: "sin-compra" },
-            ) { group ->
-                val key = group.purchaseTxId?.toString() ?: "sin-compra"
-                val isExpanded = expanded[key] == true
-                PurchaseCard(
-                    group = group,
-                    expanded = isExpanded,
-                    onToggle = { expanded[key] = !isExpanded },
-                    onMarkPaid = { line ->
-                        scope.launch {
-                            if (viewModel.markPaid(line.id)) {
-                                snackbar?.show("Cuota marcada como pagada", "Deshacer") {
-                                    scope.launch { viewModel.undoInstallment(line.id) }
+        if (tab == 0) {
+            if (purchases.isEmpty()) {
+                item(key = "vacio") {
+                    EmptyState(
+                        title = "Sin compras a cuotas",
+                        text = "Agrega una compra con su total y sus cuotas para seguir lo que falta pagar.",
+                    )
+                }
+            } else {
+                item(key = "compras-h") { GroupHeader("Compras") }
+                items(
+                    items = purchases,
+                    key = { group -> group.purchaseTxId?.toString() ?: "sin-compra" },
+                ) { group ->
+                    val key = group.purchaseTxId?.toString() ?: "sin-compra"
+                    val isExpanded = expanded[key] == true
+                    PurchaseCard(
+                        group = group,
+                        expanded = isExpanded,
+                        onToggle = { expanded[key] = !isExpanded },
+                        onMarkPaid = { line ->
+                            scope.launch {
+                                if (viewModel.markPaid(line.id)) {
+                                    snackbar?.show("Cuota marcada como pagada", "Deshacer") {
+                                        scope.launch { viewModel.undoInstallment(line.id) }
+                                    }
                                 }
                             }
+                        },
+                        onUndo = { line ->
+                            scope.launch { viewModel.undoInstallment(line.id) }
+                        },
+                        onPay = { line ->
+                            paying = PayTarget(credit, line, suggested = line.suggestedPayment != null)
+                        },
+                        onDelete = { deleting = group },
+                    )
+                }
+            }
+        } else {
+            item(key = "cuenta-resumen") { AccountSummary(credit) }
+            item(key = "movimientos-h") { GroupHeader("Movimientos") }
+            val recent = transactions.take(200)
+            if (recent.isEmpty()) {
+                item(key = "sin-movimientos") {
+                    Text(
+                        text = "Sin movimientos todavía.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
+            } else {
+                item(key = "movimientos") {
+                    GroupedGroup {
+                        recent.forEachIndexed { index, tx ->
+                            TxRow(
+                                tx = tx,
+                                accountName = null,
+                                showSeparator = index < recent.lastIndex,
+                            )
                         }
-                    },
-                    onUndo = { line ->
-                        scope.launch { viewModel.undoInstallment(line.id) }
-                    },
-                    onPay = { line ->
-                        paying = PayTarget(credit, line, suggested = line.suggestedPayment != null)
-                    },
-                    onDelete = { deleting = group },
-                )
+                    }
+                }
+            }
+            item(key = "editar-cuenta") {
+                TextButton(
+                    onClick = { onOpenAccount(credit.accountId) },
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                ) { Text("Editar cuenta") }
             }
         }
     }
@@ -336,6 +386,40 @@ private fun PurchasesSummary(
                 .fillMaxWidth()
                 .padding(top = 12.dp),
         ) { Text("Nueva compra") }
+    }
+}
+
+@Composable
+private fun AccountSummary(item: CreditItem) {
+    TubolsilloCard(modifier = Modifier.padding(horizontal = 16.dp)) {
+        AccountMetric("Deuda de la línea", MoneyFormatter.formatMinor(item.debtMinor, item.currency))
+        item.limitMinor?.let {
+            AccountMetric("Límite", MoneyFormatter.formatMinor(it, item.currency))
+        }
+        item.availableMinor?.let {
+            AccountMetric("Disponible", MoneyFormatter.formatMinor(it, item.currency))
+        }
+    }
+}
+
+@Composable
+private fun AccountMetric(label: String, value: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = TNUM),
+        )
     }
 }
 
