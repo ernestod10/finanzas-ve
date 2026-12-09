@@ -465,6 +465,7 @@ fun TubolsilloNavHost(
                 PurchasesScreen(
                     institution = Institution.CASHEA,
                     onBack = { navController.popBackStack() },
+                    onOpenAccount = { id -> navController.navigate(Routes.account(id)) },
                     onImportScreenshot = {
                         navController.navigate(Routes.SCREENSHOT_IMPORT)
                     },
@@ -474,6 +475,7 @@ fun TubolsilloNavHost(
                 PurchasesScreen(
                     institution = Institution.UBII,
                     onBack = { navController.popBackStack() },
+                    onOpenAccount = { id -> navController.navigate(Routes.account(id)) },
                     onImportScreenshot = {
                         navController.navigate(Routes.SCREENSHOT_IMPORT)
                     },
@@ -571,6 +573,14 @@ private fun TabPager(
         when (TabDestinations[page].route) {
             Routes.HOME -> HomeScreen(
                 onAccountClick = { id -> navController.navigate(Routes.account(id)) },
+                onOpenPurchases = { key ->
+                    val route = if (Institution.fromKey(key) == Institution.UBII) {
+                        Routes.UBII
+                    } else {
+                        Routes.CASHEA
+                    }
+                    navController.navigate(route)
+                },
                 onNewRecord = { income -> navController.navigate(Routes.record(income)) },
                 onOpenPlan = { navController.navigate(Routes.PLAN) },
                 onOpenRates = { navController.navigate(Routes.RATES) },

@@ -49,7 +49,7 @@ import dev.tubolsillo.app.ui.theme.TubolsilloShapes
 fun TxRow(
     tx: TransactionWithTags,
     accountName: String?,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     categoryName: String? = null,
     categoryColorHex: String? = null,
@@ -168,8 +168,8 @@ private fun SourceGlyph(source: SourceType) {
     }
 }
 
-private fun Modifier.androidxClickable(onClick: () -> Unit): Modifier =
-    this.then(Modifier.clickable(onClick = onClick))
+private fun Modifier.androidxClickable(onClick: (() -> Unit)?): Modifier =
+    if (onClick != null) this.then(Modifier.clickable(onClick = onClick)) else this
 
 private fun sourceIcon(source: SourceType): ImageVector = when (source) {
     SourceType.SMS -> Icons.Filled.Sms

@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.tubolsillo.app.core.money.MoneyFormatter
 import dev.tubolsillo.app.core.time.nowMillis
+import dev.tubolsillo.app.domain.model.AccountKind
 import dev.tubolsillo.app.domain.model.BudgetMonthData
 import dev.tubolsillo.app.domain.model.PlanMonthData
 import dev.tubolsillo.app.domain.repo.AccountRepository
@@ -157,6 +158,7 @@ private fun HomeCreditsCard(
 @Composable
 fun HomeScreen(
     onAccountClick: (Long) -> Unit,
+    onOpenPurchases: (String) -> Unit = {},
     onNewRecord: (Boolean) -> Unit,
     onOpenPlan: () -> Unit,
     onOpenRates: () -> Unit,
@@ -359,7 +361,13 @@ fun HomeScreen(
                 item(key = "accounts") {
                     AccountTileGrid(
                         views = accounts,
-                        onAccountClick = onAccountClick,
+                        onAccountClick = { view ->
+                            if (AccountKind.fromKey(view.kindKey) == AccountKind.BNPL) {
+                                onOpenPurchases(view.institutionKey)
+                            } else {
+                                onAccountClick(view.accountId)
+                            }
+                        },
                         onAddAccount = { showAddAccount = true },
                         onAccountLongClick = { accountActions = it },
                     )

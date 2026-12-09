@@ -169,7 +169,7 @@ fun AddAccountTile(
 @Composable
 fun AccountTileGrid(
     views: List<AccountBalanceView>,
-    onAccountClick: (Long) -> Unit,
+    onAccountClick: (AccountBalanceView) -> Unit,
     onAddAccount: () -> Unit,
     modifier: Modifier = Modifier,
     onAccountLongClick: (AccountBalanceView) -> Unit = {},
@@ -188,7 +188,7 @@ fun AccountTileGrid(
                     when {
                         index < views.size -> AccountTile(
                             view = views[index],
-                            onClick = { onAccountClick(views[index].accountId) },
+                            onClick = { onAccountClick(views[index]) },
                             onLongClick = { onAccountLongClick(views[index]) },
                             modifier = Modifier.weight(1f),
                         )
