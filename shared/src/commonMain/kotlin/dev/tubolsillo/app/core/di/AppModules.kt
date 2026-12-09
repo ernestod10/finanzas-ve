@@ -70,6 +70,7 @@ import dev.tubolsillo.app.ui.settings.RatesViewModel
 import dev.tubolsillo.app.ui.settings.UpdateViewModel
 import dev.tubolsillo.app.ui.settings.AiModelViewModel
 import dev.tubolsillo.app.ui.credits.CreditsViewModel
+import dev.tubolsillo.app.ui.credits.PurchasesViewModel
 import dev.tubolsillo.app.ui.csv.CsvImportViewModel
 import dev.tubolsillo.app.ui.savings.SavingsViewModel
 import dev.tubolsillo.app.ui.loans.LoansViewModel
@@ -170,6 +171,7 @@ val viewModelModule = module {
     viewModelOf(::UpdateViewModel)
     viewModelOf(::AiModelViewModel)
     viewModelOf(::CreditsViewModel)
+    viewModelOf(::PurchasesViewModel)
     viewModelOf(::CsvImportViewModel)
     viewModelOf(::SavingsViewModel)
     viewModelOf(::LoansViewModel)

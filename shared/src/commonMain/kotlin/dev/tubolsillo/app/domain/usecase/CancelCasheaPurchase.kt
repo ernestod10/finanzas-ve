@@ -11,6 +11,7 @@ import dev.tubolsillo.app.core.db.dao.TransferPairDao
 import dev.tubolsillo.app.core.db.entity.InstallmentEntity
 import dev.tubolsillo.app.core.db.entity.TransactionEntity
 import dev.tubolsillo.app.core.db.entity.TransferPairEntity
+import dev.tubolsillo.app.domain.model.Institution
 import dev.tubolsillo.app.domain.model.InstallmentPaymentKind
 import dev.tubolsillo.app.domain.model.InstallmentStatus
 import dev.tubolsillo.app.domain.model.SourceType
@@ -133,15 +134,32 @@ class CancelCasheaPurchase(
         purchase: TransactionEntity,
         all: List<TransactionEntity>,
     ): List<TransactionEntity> {
-        val marker = CreateCasheaPurchase.INITIAL_MARKER_PREFIX + purchase.id
-        val marked = all.filter { it.rawDescription == marker }
+        val initialMarker = CreateCasheaPurchase.INITIAL_MARKER_PREFIX + purchase.id
+        val importedMarker = ImportBnplDebt.PAID_MARKER_PREFIX + purchase.id
+        val marked = all.filter {
+            it.rawDescription == initialMarker || it.rawDescription == importedMarker
+        }
         if (marked.isNotEmpty()) return marked
-        val description = "Inicial · " + purchase.description
+        // Compras viejas sin marcador: se buscan por fecha y descripción.
+        val institutionName = accountRepository.getById(purchase.accountId)
+            ?.let { Institution.fromKey(it.institution).displayName }
+        val merchant = when {
+            purchase.description.isBlank() -> institutionName.orEmpty()
+            purchase.description.startsWith("Compra en ") ->
+                purchase.description.removePrefix("Compra en ")
+            else -> purchase.description
+        }
+        val descriptions = setOf(
+            "Inicial · " + purchase.description,
+            "Parte pagada · " + purchase.description,
+            "Inicial · " + merchant,
+            "Parte pagada · " + merchant,
+        )
         return all.filter {
             it.id != purchase.id &&
                 it.occurredAt == purchase.occurredAt &&
                 it.category == TransactionCategory.TRANSFER.key &&
-                it.description == description
+                it.description in descriptions
         }
     }
 

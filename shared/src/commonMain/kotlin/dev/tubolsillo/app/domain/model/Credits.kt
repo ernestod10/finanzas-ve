@@ -5,6 +5,7 @@ import dev.tubolsillo.app.core.db.entity.InstallmentEntity
 import dev.tubolsillo.app.core.db.entity.TransactionEntity
 import dev.tubolsillo.app.core.time.MonthBuckets
 import dev.tubolsillo.app.core.time.nowMillis
+import kotlin.math.abs
 
 /** Movimiento bancario que podría ser el pago de una cuota pendiente. */
 data class SuggestedPayment(
@@ -36,6 +37,8 @@ data class InstallmentLine(
     val paymentAccountName: String? = null,
     val paymentAt: Long? = null,
     val suggestedPayment: SuggestedPayment? = null,
+    /** Total de la compra; incluye la inicial si la hubo. */
+    val purchaseTotalMinor: Long? = null,
 ) {
     val groupKey: String get() = purchaseTxId?.toString() ?: "sin-compra"
     val isOverdue: Boolean get() = overdueDays != null
@@ -241,6 +244,7 @@ object CreditsBuilder {
                         null
                     },
                 suggestedPayment = suggestionsByInstallment[installment.id],
+                purchaseTotalMinor = tx?.amountMinor?.let { abs(it) },
             )
         }
 

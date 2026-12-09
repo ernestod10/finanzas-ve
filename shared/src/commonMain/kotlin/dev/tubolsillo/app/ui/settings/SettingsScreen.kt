@@ -178,6 +178,7 @@ fun SettingsScreen(
     val accentKey by settings.accentColor.collectAsState(initial = AppAccent.DEFAULT_KEY)
     val autoSyncPortals by settings.autoSyncPortals.collectAsState()
     val budgetAlerts by settings.budgetAlertsEnabled.collectAsState()
+    val ubiiEnabled by settings.ubiiEnabled.collectAsState()
     val appLock by settings.appLockEnabled.collectAsState()
     val widgetsShowAmounts by settings.widgetsShowAmounts.collectAsState()
     val showWidgetAmounts = WidgetUi.showAmounts(widgetsShowAmounts, appLock)
@@ -219,6 +220,28 @@ fun SettingsScreen(
                 Separator()
                 LinkRow(Icons.Filled.Handshake, Color(0xFF0E7A54), "Préstamos",
                     "Lo que te deben y lo que debes, con su saldo", onLoansClick)
+                Separator()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { scope.launch { settings.setUbiiEnabled(!ubiiEnabled) } }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Ubii", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            "Muestra las compras a cuotas de Ubii en Deudas",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    androidx.compose.material3.Switch(
+                        checked = ubiiEnabled,
+                        onCheckedChange = { checked -> scope.launch { settings.setUbiiEnabled(checked) } },
+                    )
+                }
                 Separator()
                 LinkRow(Icons.Filled.Subscriptions, Color(0xFF2E6E9E), "Suscripciones",
                     "Lo que pagas cada mes, cuánto y qué día", onSubscriptionsClick)

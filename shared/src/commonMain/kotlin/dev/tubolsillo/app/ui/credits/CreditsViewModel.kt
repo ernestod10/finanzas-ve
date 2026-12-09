@@ -10,6 +10,7 @@ import dev.tubolsillo.app.domain.model.CreditsOverview
 import dev.tubolsillo.app.domain.model.TransactionCategory
 import dev.tubolsillo.app.domain.repo.AccountRepository
 import dev.tubolsillo.app.domain.repo.CreditsRepository
+import dev.tubolsillo.app.domain.repo.SettingsRepository
 import dev.tubolsillo.app.domain.usecase.CreateCasheaPurchase
 import dev.tubolsillo.app.domain.usecase.CurrencyConverter
 import dev.tubolsillo.app.domain.usecase.InstallmentPaymentMatcher
@@ -30,7 +31,10 @@ class CreditsViewModel(
     private val createCasheaPurchase: CreateCasheaPurchase,
     private val payInstallment: PayInstallment,
     private val converter: CurrencyConverter,
+    private val settingsRepository: SettingsRepository,
 ) : ViewModel() {
+    val ubiiEnabled: StateFlow<Boolean> = settingsRepository.ubiiEnabled
+
     val overview: StateFlow<CreditsOverview> = repository.observe()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CreditsOverview())
 
