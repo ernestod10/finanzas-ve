@@ -30,6 +30,8 @@ import dev.tubolsillo.app.domain.model.LoanStatus
 import dev.tubolsillo.app.domain.model.SourceType
 import dev.tubolsillo.app.domain.model.TransactionCategory
 import dev.tubolsillo.app.domain.model.TxStatus
+import dev.tubolsillo.app.domain.usecase.BankMatchCandidate
+import dev.tubolsillo.app.domain.usecase.ManualBankMatcher
 import dev.tubolsillo.app.domain.usecase.RateProvider
 import dev.tubolsillo.app.domain.usecase.RuleEngine
 import kotlinx.coroutines.flow.Flow
@@ -68,6 +70,9 @@ class TransactionRepository(
     fun observeById(id: Long): Flow<TransactionEntity?> = transactionDao.observeById(id)
 
     suspend fun getById(id: Long): TransactionEntity? = transactionDao.getById(id)
+
+    suspend fun getWithTagsById(id: Long): TransactionWithTags? =
+        transactionDao.getWithTagsById(id)
 
     /**
      * Entrada manual. Signo del monto: gasto = negativo, ingreso = positivo.
@@ -161,22 +166,43 @@ class TransactionRepository(
         transactionDao.updateAmount(id, amountMinor)
 
     suspend fun updateDetails(id: Long, description: String, amountMinor: Long, currencyCode: String) {
-        val previous = transactionDao.getById(id) ?: return
-        val usdEquiv = usdEquivalent(amountMinor, currencyCode)
-        transactionDao.updateDetails(id, description.trim(), amountMinor, usdEquiv)
-        // Solo los movimientos manuales mueven el saldo: los capturados por el
-        // banco ya vienen reflejados en el saldo que reporta el banco.
-        if (previous.source == SourceType.MANUAL.key &&
-            previous.amountMinor != amountMinor &&
-            previous.currency.equals(currencyCode, ignoreCase = true)
-        ) {
-            accountRepository.applyTransactionDelta(
-                accountId = previous.accountId,
-                deltaMinor = amountMinor - previous.amountMinor,
-                currencyCode = previous.currency,
-            )
+        if (amountMinor == 0L) return
+        inRoomTransaction {
+            val previous = transactionDao.getById(id) ?: return@inRoomTransaction
+            val usdEquiv = usdEquivalent(amountMinor, currencyCode)
+            transactionDao.updateDetails(id, description.trim(), amountMinor, usdEquiv)
+            // Solo los movimientos manuales mueven el saldo: los capturados por el
+            // banco ya vienen reflejados en el saldo que reporta el banco.
+            if (previous.source == SourceType.MANUAL.key &&
+                previous.amountMinor != amountMinor &&
+                previous.currency.equals(currencyCode, ignoreCase = true)
+            ) {
+                accountRepository.applyTransactionDelta(
+                    accountId = previous.accountId,
+                    deltaMinor = amountMinor - previous.amountMinor,
+                    currencyCode = previous.currency,
+                )
+            }
+            syncInstallmentAmount(id, amountMinor, currencyCode)
         }
         notifyWidgets()
+    }
+
+    /** Si el movimiento es la pata de pago de una cuota, su monto sigue al de la cuota. */
+    private suspend fun syncInstallmentAmount(
+        transactionId: Long,
+        amountMinor: Long,
+        currencyCode: String,
+    ) {
+        val amount = abs(amountMinor)
+        if (amount <= 0L) return
+        installmentDao.getByPaymentTxId(transactionId)
+            .filter { it.currency.equals(currencyCode, ignoreCase = true) }
+            .forEach { installment ->
+                if (installment.amountMinor != amount) {
+                    installmentDao.updateAmount(installment.id, amount)
+                }
+            }
     }
 
     /**
@@ -193,10 +219,14 @@ class TransactionRepository(
         occurredAt: Long,
         accountId: Long,
     ) {
-        val previous = transactionDao.getById(id) ?: return
-        val target = accountRepository.getById(accountId) ?: return
-        val usdEquiv = usdEquivalent(amountMinor, currencyCode, occurredAt)
+        if (amountMinor == 0L) return
         inRoomTransaction {
+            val previous = transactionDao.getById(id) ?: return@inRoomTransaction
+            if (previous.transferPairId != null && previous.accountId != accountId) {
+                return@inRoomTransaction
+            }
+            val target = accountRepository.getById(accountId) ?: return@inRoomTransaction
+            val usdEquiv = usdEquivalent(amountMinor, currencyCode, occurredAt)
             transactionDao.update(
                 previous.copy(
                     accountId = accountId,
@@ -228,9 +258,135 @@ class TransactionRepository(
                     )
                 }
             }
+            syncInstallmentAmount(id, amountMinor, currencyCode)
         }
         notifyWidgets()
     }
+
+    /**
+     * Candidatos bancarios parecidos a un movimiento manual recién guardado.
+     * Solo aplica a manuales sin par y no TRANSFER; la ventana y la tolerancia
+     * son las del [ManualBankMatcher].
+     */
+    suspend fun findBankMatchesForManual(manualTxId: Long): List<BankMatchCandidate> {
+        val manual = transactionDao.getById(manualTxId) ?: return emptyList()
+        if (!isCombinableManual(manual) || manual.amountMinor == 0L) return emptyList()
+        val sign = if (manual.amountMinor < 0) -1L else 1L
+        val candidates = transactionDao.findManualBankCandidates(
+            accountId = manual.accountId,
+            manualId = manual.id,
+            sign = sign,
+            currency = manual.currency,
+            from = manual.occurredAt - ManualBankMatcher.WINDOW_MS,
+            to = manual.occurredAt + ManualBankMatcher.WINDOW_MS,
+        )
+        return ManualBankMatcher.rank(manual, candidates)
+    }
+
+    /**
+     * Combina un movimiento manual con la transacción bancaria equivalente:
+     * queda solo el banco, con la categoría/etiquetas/reparto del manual, y se
+     * revierte el delta de saldo que había aplicado el manual. Devuelve lo
+     * necesario para [undoCombine] o null si no son combinables.
+     */
+    suspend fun combineManualWithBank(manualTxId: Long, bankTxId: Long): CombineResult? {
+        val result = inRoomTransaction {
+            if (manualTxId == bankTxId) return@inRoomTransaction null
+            val manual = transactionDao.getById(manualTxId) ?: return@inRoomTransaction null
+            val bank = transactionDao.getById(bankTxId) ?: return@inRoomTransaction null
+            if (!isCombinableManual(manual) || !isCombinableBank(bank)) return@inRoomTransaction null
+            if (manual.accountId != bank.accountId) return@inRoomTransaction null
+            if (!manual.currency.equals(bank.currency, ignoreCase = true)) return@inRoomTransaction null
+            if (!ManualBankMatcher.isMatch(manual, bank)) return@inRoomTransaction null
+            if (installmentDao.getByTxId(manual.id).isNotEmpty()) return@inRoomTransaction null
+            if (installmentDao.getByPaymentTxId(bank.id).isNotEmpty()) return@inRoomTransaction null
+            if (personalLoanDao.getLoanByTxId(manual.id) != null) return@inRoomTransaction null
+            if (personalLoanDao.getPaymentByTxId(manual.id) != null) return@inRoomTransaction null
+            if (personalLoanDao.getPaymentByTxId(bank.id) != null) return@inRoomTransaction null
+            if (savingsGoalDao.getContributionByTxId(manual.id) != null) return@inRoomTransaction null
+
+            val snapshot = snapshotForDelete(manual.id) ?: return@inRoomTransaction null
+            val bankTagIdsBefore = transactionDao.getWithTagsById(bank.id)
+                ?.tags?.map { it.id }?.toSet() ?: emptySet()
+            val moveSplits = snapshot.splits.isNotEmpty() && splitDao.getByTx(bank.id).isEmpty()
+
+            transactionDao.update(
+                bank.copy(
+                    description = bank.description.ifBlank { manual.description },
+                    category = if (manual.categoryId != null) manual.category else bank.category,
+                    categoryId = if (manual.categoryId != null) manual.categoryId else bank.categoryId,
+                    isReconciled = true,
+                    updatedAt = nowMillis(),
+                )
+            )
+            snapshot.tags.forEach { tag -> tagDao.link(bank.id, tag.id) }
+            if (moveSplits) {
+                splitDao.deleteForTx(manual.id)
+                splitDao.insertAll(
+                    scaleSplits(snapshot.splits, abs(bank.amountMinor))
+                        .map { it.copy(id = 0, txId = bank.id) }
+                )
+            }
+            removeTransaction(manual.id)
+            CombineResult(
+                manualId = manual.id,
+                bankId = bank.id,
+                manualSnapshot = snapshot,
+                bankBefore = bank,
+                bankTagIdsBefore = bankTagIdsBefore,
+                movedSplits = moveSplits,
+            )
+        }
+        if (result != null) notifyWidgets()
+        return result
+    }
+
+    private fun scaleSplits(
+        splits: List<TransactionSplitEntity>,
+        targetMinor: Long,
+    ): List<TransactionSplitEntity> {
+        val total = splits.sumOf { it.amountMinor }
+        if (total <= 0L) return splits
+        var assigned = 0L
+        return splits.mapIndexed { index, split ->
+            val amount = if (index == splits.lastIndex) {
+                targetMinor - assigned
+            } else {
+                val scaled = (split.amountMinor * targetMinor) / total
+                assigned += scaled
+                scaled
+            }
+            split.copy(amountMinor = amount)
+        }
+    }
+
+    /** Deshace una combinación manual/banco: restaura el manual y los campos del banco. */
+    suspend fun undoCombine(result: CombineResult) {
+        inRoomTransaction {
+            val bankExists = transactionDao.getById(result.bankId) != null
+            if (bankExists) {
+                transactionDao.update(result.bankBefore)
+                result.manualSnapshot.tags.forEach { tag ->
+                    if (tag.id !in result.bankTagIdsBefore) {
+                        tagDao.unlink(result.bankId, tag.id)
+                    }
+                }
+                if (result.movedSplits) splitDao.deleteForTx(result.bankId)
+            }
+            restoreSnapshot(result.manualSnapshot)
+        }
+        notifyWidgets()
+    }
+
+    private fun isCombinableManual(tx: TransactionEntity): Boolean =
+        tx.source == SourceType.MANUAL.key &&
+            tx.transferPairId == null &&
+            tx.category != TransactionCategory.TRANSFER.key
+
+    private fun isCombinableBank(tx: TransactionEntity): Boolean =
+        tx.source != SourceType.MANUAL.key &&
+            tx.transferPairId == null &&
+            tx.category != TransactionCategory.TRANSFER.key
 
     suspend fun delete(id: Long) {
         val previous = transactionDao.getById(id) ?: return
@@ -432,68 +588,70 @@ class TransactionRepository(
 
     /** Reinserta un movimiento borrado con su mismo id y sus relaciones. */
     suspend fun restore(deleted: DeletedTransaction) {
+        inRoomTransaction { restoreSnapshot(deleted) }
+        notifyWidgets()
+    }
+
+    private suspend fun restoreSnapshot(deleted: DeletedTransaction) {
         val tx = deleted.transaction
-        inRoomTransaction {
-            // Si la fila ya volvió (mismo id o dedupKey), no se toca el saldo.
-            if (transactionDao.insert(tx) != -1L) {
-                deleted.relatedTransactions.forEach { related ->
-                    if (transactionDao.insert(related) != -1L) {
-                        if (related.source == SourceType.MANUAL.key) {
-                            accountRepository.applyTransactionDelta(
-                                accountId = related.accountId,
-                                deltaMinor = related.amountMinor,
-                                currencyCode = related.currency,
-                            )
-                        }
+        // Si la fila ya volvió (mismo id o dedupKey), no se toca el saldo.
+        if (transactionDao.insert(tx) != -1L) {
+            deleted.relatedTransactions.forEach { related ->
+                if (transactionDao.insert(related) != -1L) {
+                    if (related.source == SourceType.MANUAL.key) {
+                        accountRepository.applyTransactionDelta(
+                            accountId = related.accountId,
+                            deltaMinor = related.amountMinor,
+                            currencyCode = related.currency,
+                        )
                     }
-                }
-                val pairs = (listOfNotNull(deleted.transferPair) + deleted.relatedPairs)
-                    .distinctBy { it.id }
-                pairs.forEach { pair ->
-                    transferPairDao.upsertAll(listOf(pair))
-                    transactionDao.setTransferPair(pair.outTransactionId, pair.id)
-                    transactionDao.setTransferPair(pair.inTransactionId, pair.id)
-                }
-                deleted.tags.forEach { tag -> tagDao.link(tx.id, tag.id) }
-                if (deleted.splits.isNotEmpty()) splitDao.insertAll(deleted.splits)
-                // Las cuotas no se borraron: se devuelve su fila original
-                // (estado, vínculo de pago y categoría previa incluidos).
-                installmentDao.upsertAll(deleted.installments)
-                deleted.savingsContribution?.let { contribution ->
-                    savingsGoalDao.upsertContributions(listOf(contribution))
-                }
-                // Deshacer un borrado de préstamo: se devuelve el vínculo del
-                // principal, la fila del pago y el estado que tenía el préstamo.
-                deleted.personalLoan?.let { personalLoanDao.upsertLoans(listOf(it)) }
-                deleted.loanPayment?.let { personalLoanDao.upsertPayments(listOf(it)) }
-                deleted.loanForPayment?.let { personalLoanDao.upsertLoans(listOf(it)) }
-                deleted.installments.forEach { installment ->
-                    if (installment.paymentKind == InstallmentPaymentKind.LINKED.key &&
-                        installment.paymentTxId != null
-                    ) {
-                        pairs.firstOrNull {
-                            it.inTransactionId == installment.paymentTxId ||
-                                it.outTransactionId == installment.paymentTxId
-                        }?.let { pair ->
-                            val bankId = if (pair.inTransactionId == installment.paymentTxId) {
-                                pair.outTransactionId
-                            } else {
-                                pair.inTransactionId
-                            }
-                            transactionDao.updateCategory(bankId, TransactionCategory.TRANSFER.key)
-                        }
-                    }
-                }
-                if (tx.source == SourceType.MANUAL.key) {
-                    accountRepository.applyTransactionDelta(
-                        accountId = tx.accountId,
-                        deltaMinor = tx.amountMinor,
-                        currencyCode = tx.currency,
-                    )
                 }
             }
+            val pairs = (listOfNotNull(deleted.transferPair) + deleted.relatedPairs)
+                .distinctBy { it.id }
+            pairs.forEach { pair ->
+                transferPairDao.upsertAll(listOf(pair))
+                transactionDao.setTransferPair(pair.outTransactionId, pair.id)
+                transactionDao.setTransferPair(pair.inTransactionId, pair.id)
+            }
+            deleted.tags.forEach { tag -> tagDao.link(tx.id, tag.id) }
+            if (deleted.splits.isNotEmpty()) splitDao.insertAll(deleted.splits)
+            // Las cuotas no se borraron: se devuelve su fila original
+            // (estado, vínculo de pago y categoría previa incluidos).
+            installmentDao.upsertAll(deleted.installments)
+            deleted.savingsContribution?.let { contribution ->
+                savingsGoalDao.upsertContributions(listOf(contribution))
+            }
+            // Deshacer un borrado de préstamo: se devuelve el vínculo del
+            // principal, la fila del pago y el estado que tenía el préstamo.
+            deleted.personalLoan?.let { personalLoanDao.upsertLoans(listOf(it)) }
+            deleted.loanPayment?.let { personalLoanDao.upsertPayments(listOf(it)) }
+            deleted.loanForPayment?.let { personalLoanDao.upsertLoans(listOf(it)) }
+            deleted.installments.forEach { installment ->
+                if (installment.paymentKind == InstallmentPaymentKind.LINKED.key &&
+                    installment.paymentTxId != null
+                ) {
+                    pairs.firstOrNull {
+                        it.inTransactionId == installment.paymentTxId ||
+                            it.outTransactionId == installment.paymentTxId
+                    }?.let { pair ->
+                        val bankId = if (pair.inTransactionId == installment.paymentTxId) {
+                            pair.outTransactionId
+                        } else {
+                            pair.inTransactionId
+                        }
+                        transactionDao.updateCategory(bankId, TransactionCategory.TRANSFER.key)
+                    }
+                }
+            }
+            if (tx.source == SourceType.MANUAL.key) {
+                accountRepository.applyTransactionDelta(
+                    accountId = tx.accountId,
+                    deltaMinor = tx.amountMinor,
+                    currencyCode = tx.currency,
+                )
+            }
         }
-        notifyWidgets()
     }
 
     /** Los widgets leen la base aparte; se les avisa después de mutar. */
@@ -530,4 +688,14 @@ data class DeletedTransaction(
     val loanPayment: PersonalLoanPaymentEntity? = null,
     /** Estado del préstamo antes de borrar el pago; se restaura al deshacer. */
     val loanForPayment: PersonalLoanEntity? = null,
+)
+
+/** Lo necesario para deshacer la combinación de un manual con su banco. */
+data class CombineResult(
+    val manualId: Long,
+    val bankId: Long,
+    val manualSnapshot: DeletedTransaction,
+    val bankBefore: TransactionEntity,
+    val bankTagIdsBefore: Set<Long>,
+    val movedSplits: Boolean,
 )

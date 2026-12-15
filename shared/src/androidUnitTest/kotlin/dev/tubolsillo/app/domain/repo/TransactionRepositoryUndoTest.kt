@@ -717,6 +717,56 @@ class TransactionRepositoryUndoTest {
         }
     }
 
+    @Test
+    fun `actualizar con monto cero se rechaza sin tocar saldo ni cuota`() {
+        runBlocking {
+            val db = newDb()
+            val repository = repository(db)
+            val accountId = newAccount(db, balance = 700L)
+            val txId = newTransaction(db, accountId, amountMinor = -300L)
+
+            repository.updateMovement(
+                id = txId,
+                description = "Otro texto",
+                amountMinor = 0L,
+                currencyCode = "USD",
+                occurredAt = 2_000L,
+                accountId = accountId,
+            )
+            repository.updateDetails(txId, "Otro texto", 0L, "USD")
+
+            val tx = assertNotNull(db.transactionDao().getById(txId))
+            assertEquals("Movimiento", tx.description)
+            assertEquals(-300L, tx.amountMinor)
+            assertEquals(700L, db.accountDao().getById(accountId)!!.lastBalanceMinor)
+        }
+    }
+
+    @Test
+    fun `no se mueve de cuenta un movimiento con par de transferencia`() {
+        runBlocking {
+            val db = newDb()
+            val repository = repository(db)
+            val from = newAccount(db, balance = 700L)
+            val to = newAccount(db, balance = 1_000L)
+            val txId = newTransaction(db, from, amountMinor = -300L)
+            db.transactionDao().setTransferPair(txId, 99L)
+
+            repository.updateMovement(
+                id = txId,
+                description = "Movimiento",
+                amountMinor = -300L,
+                currencyCode = "USD",
+                occurredAt = 1_000L,
+                accountId = to,
+            )
+
+            assertEquals(from, db.transactionDao().getById(txId)!!.accountId)
+            assertEquals(700L, db.accountDao().getById(from)!!.lastBalanceMinor)
+            assertEquals(1_000L, db.accountDao().getById(to)!!.lastBalanceMinor)
+        }
+    }
+
     private suspend fun linkedPayment(db: TubolsilloDatabase): LinkedFixture {
         val checking = newAccount(db, balance = 6_000L)
         val cashea = newAccount(db, balance = 0L, kind = "BNPL")

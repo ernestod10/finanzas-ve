@@ -70,6 +70,19 @@ class CasheaUseCasesTest {
             converter = converter,
         )
 
+    private fun updateInstallment(
+        db: TubolsilloDatabase,
+        converter: CurrencyConverter = FixedConverter(),
+    ) = UpdateInstallment(
+        accountRepository = accountRepository(db),
+        installmentDao = db.installmentDao(),
+        transactionDao = db.transactionDao(),
+        transferPairDao = db.transferPairDao(),
+        database = db,
+        converter = converter,
+        usdEquivalence = allocate(UsdEquivalence::class.java),
+    )
+
     private fun transactionRepository(db: TubolsilloDatabase): TransactionRepository =
         TransactionRepository(
             transactionDao = db.transactionDao(),
@@ -590,6 +603,239 @@ class CasheaUseCasesTest {
             assertNotNull(db.transactionDao().getById(txId))
             assertEquals("SKIPPED", db.installmentDao().getById(installment.id)!!.status)
             assertTrue(db.transactionDao().observeAll().first().any { it.id == txId })
+        }
+    }
+
+    @Test
+    fun `editar monto de cuota pendiente ajusta cuota y saldo de la linea`() {
+        runBlocking {
+            val db = newDb()
+            val casheaId = cashea(db, balance = -5_000L)
+            val installmentId = installInstallment(db, casheaId, amount = 5_000L)
+
+            val updated = updateInstallment(db)
+                .execute(installmentId, amountMinor = 6_500L, dueAt = 9_000L)
+
+            assertEquals(6_500L, updated.amountMinor)
+            assertEquals(9_000L, updated.dueAt)
+            assertEquals(6_500L, db.installmentDao().getById(installmentId)!!.amountMinor)
+            assertEquals(-6_500L, db.accountDao().getById(casheaId)!!.lastBalanceMinor)
+        }
+    }
+
+    @Test
+    fun `editar cuota rechaza monto no positivo y cuota inexistente`() {
+        runBlocking {
+            val db = newDb()
+            val casheaId = cashea(db, balance = -5_000L)
+            val installmentId = installInstallment(db, casheaId, amount = 5_000L)
+            val useCase = updateInstallment(db)
+
+            assertFailsWith<IllegalArgumentException> {
+                useCase.execute(installmentId, amountMinor = 0L)
+            }
+            assertFailsWith<IllegalArgumentException> {
+                useCase.execute(installmentId = 9_999L, amountMinor = 1_000L)
+            }
+            assertEquals(5_000L, db.installmentDao().getById(installmentId)!!.amountMinor)
+            assertEquals(-5_000L, db.accountDao().getById(casheaId)!!.lastBalanceMinor)
+        }
+    }
+
+    @Test
+    fun `editar el monto del movimiento de pago sincroniza la cuota`() {
+        runBlocking {
+            val db = newDb()
+            val checkingId = checking(db, balance = 10_000L)
+            val casheaId = cashea(db, balance = -5_000L)
+            val installmentId = installInstallment(db, casheaId, amount = 5_000L)
+            payInstallment(db).execute(installmentId, checkingId, 5_000L, 1_500L)
+            val installment = db.installmentDao().getById(installmentId)!!
+            val paymentTxId = assertNotNull(installment.paymentTxId)
+
+            transactionRepository(db).updateMovement(
+                id = paymentTxId,
+                description = "Pago cuota",
+                amountMinor = 6_000L,
+                currencyCode = "USD",
+                occurredAt = 1_500L,
+                accountId = casheaId,
+            )
+
+            assertEquals(6_000L, db.installmentDao().getById(installmentId)!!.amountMinor)
+            assertEquals(1_000L, db.accountDao().getById(casheaId)!!.lastBalanceMinor)
+        }
+    }
+
+    @Test
+    fun `editar el monto del pago desde detalles tambien sincroniza la cuota`() {
+        runBlocking {
+            val db = newDb()
+            val checkingId = checking(db, balance = 10_000L)
+            val casheaId = cashea(db, balance = -5_000L)
+            val installmentId = installInstallment(db, casheaId, amount = 5_000L)
+            payInstallment(db).execute(installmentId, checkingId, 5_000L, 1_500L)
+            val paymentTxId = assertNotNull(db.installmentDao().getById(installmentId)!!.paymentTxId)
+
+            transactionRepository(db).updateDetails(
+                id = paymentTxId,
+                description = "Pago cuota",
+                amountMinor = 6_000L,
+                currencyCode = "USD",
+            )
+
+            assertEquals(6_000L, db.installmentDao().getById(installmentId)!!.amountMinor)
+            assertEquals(1_000L, db.accountDao().getById(casheaId)!!.lastBalanceMinor)
+        }
+    }
+
+    @Test
+    fun `eliminar el movimiento de pago devuelve la cuota a pendiente y deshacer la deja pagada`() {
+        runBlocking {
+            val db = newDb()
+            val checkingId = checking(db, balance = 10_000L)
+            val casheaId = cashea(db, balance = -5_000L)
+            val installmentId = installInstallment(db, casheaId, amount = 5_000L)
+            payInstallment(db).execute(installmentId, checkingId, 5_000L, 1_500L)
+            val paymentTxId = assertNotNull(db.installmentDao().getById(installmentId)!!.paymentTxId)
+            val repository = transactionRepository(db)
+
+            val snapshot = assertNotNull(repository.snapshotForDelete(paymentTxId))
+            repository.delete(paymentTxId)
+
+            val pending = db.installmentDao().getById(installmentId)!!
+            assertEquals("PENDING", pending.status)
+            assertNull(pending.paymentTxId)
+            assertNull(pending.paymentKind)
+            assertEquals(10_000L, db.accountDao().getById(checkingId)!!.lastBalanceMinor)
+            assertEquals(-5_000L, db.accountDao().getById(casheaId)!!.lastBalanceMinor)
+            assertTrue(db.transactionDao().observeAll().first().isEmpty())
+
+            repository.restore(snapshot)
+
+            val restored = db.installmentDao().getById(installmentId)!!
+            assertEquals("PAID", restored.status)
+            assertEquals(paymentTxId, restored.paymentTxId)
+            assertEquals(InstallmentPaymentKind.REGISTERED.key, restored.paymentKind)
+            assertEquals(5_000L, db.accountDao().getById(checkingId)!!.lastBalanceMinor)
+            assertEquals(0L, db.accountDao().getById(casheaId)!!.lastBalanceMinor)
+        }
+    }
+
+    @Test
+    fun `editar cuota pagada registrada actualiza pago y saldos`() {
+        runBlocking {
+            val db = newDb()
+            val checkingId = checking(db, balance = 10_000L)
+            val casheaId = cashea(db, balance = -5_000L)
+            val installmentId = installInstallment(db, casheaId, amount = 5_000L)
+            payInstallment(db).execute(installmentId, checkingId, 5_000L, 1_500L)
+            val paymentInTxId = assertNotNull(db.installmentDao().getById(installmentId)!!.paymentTxId)
+            val inTx = assertNotNull(db.transactionDao().getById(paymentInTxId))
+            val pair = assertNotNull(db.transferPairDao().getById(assertNotNull(inTx.transferPairId)))
+            val outTxId = pair.outTransactionId
+
+            updateInstallment(db).execute(installmentId, amountMinor = 6_000L, dueAt = 9_000L)
+
+            assertEquals(6_000L, db.installmentDao().getById(installmentId)!!.amountMinor)
+            assertEquals(9_000L, db.installmentDao().getById(installmentId)!!.dueAt)
+            assertEquals(6_000L, db.transactionDao().getById(paymentInTxId)!!.amountMinor)
+            assertEquals(-6_000L, db.transactionDao().getById(outTxId)!!.amountMinor)
+            assertEquals(1_000L, db.accountDao().getById(casheaId)!!.lastBalanceMinor)
+            assertEquals(4_000L, db.accountDao().getById(checkingId)!!.lastBalanceMinor)
+        }
+    }
+
+    @Test
+    fun `editar cuota pagada vinculada actualiza pago bancario sin tocar saldo del banco`() {
+        runBlocking {
+            val db = newDb()
+            val checkingId = checking(db, balance = 6_000L)
+            val casheaId = cashea(db, balance = -5_000L)
+            val installmentId = installInstallment(db, casheaId, amount = 5_000L)
+            val bankTxId = bankTransaction(db, checkingId, -5_000L)
+            payInstallment(db).linkExisting(installmentId, bankTxId)
+            val paymentInTxId = assertNotNull(db.installmentDao().getById(installmentId)!!.paymentTxId)
+
+            updateInstallment(db).execute(installmentId, amountMinor = 6_000L)
+
+            assertEquals(6_000L, db.installmentDao().getById(installmentId)!!.amountMinor)
+            assertEquals(6_000L, db.transactionDao().getById(paymentInTxId)!!.amountMinor)
+            assertEquals(-6_000L, db.transactionDao().getById(bankTxId)!!.amountMinor)
+            assertEquals(1_000L, db.accountDao().getById(casheaId)!!.lastBalanceMinor)
+            assertEquals(6_000L, db.accountDao().getById(checkingId)!!.lastBalanceMinor)
+        }
+    }
+
+    @Test
+    fun `editar cuota capturada se rechaza sin tocar nada`() {
+        runBlocking {
+            val db = newDb()
+            val casheaId = cashea(db, balance = -5_000L)
+            val installmentId = installInstallment(db, casheaId, amount = 5_000L)
+            val txId = capturedPayment(db, casheaId, amount = 5_000L)
+            assertTrue(LinkCapturedCasheaPayment(db.installmentDao(), db.transactionDao()).link(txId))
+
+            val error = assertFailsWith<IllegalArgumentException> {
+                updateInstallment(db).execute(installmentId, amountMinor = 6_000L)
+            }
+            assertTrue(error.message.orEmpty().contains("avisó el banco"))
+            assertEquals(5_000L, db.installmentDao().getById(installmentId)!!.amountMinor)
+            assertEquals(5_000L, db.transactionDao().getById(txId)!!.amountMinor)
+            assertEquals(-5_000L, db.accountDao().getById(casheaId)!!.lastBalanceMinor)
+        }
+    }
+
+    @Test
+    fun `editar cuota pendiente ajusta tambien el total de la compra`() {
+        runBlocking {
+            val db = newDb()
+            val result = createPurchase(db).execute(
+                CreateCasheaPurchase.Request(
+                    totalMinor = 10_000L,
+                    installmentsCount = 3,
+                    occurredAt = 1_000L,
+                    description = "Zapatos",
+                    inputCurrency = "USD",
+                )
+            )
+            val purchaseBefore = assertNotNull(db.transactionDao().getById(result.purchaseTransactionId))
+            val installmentId = result.installmentIds.first()
+
+            updateInstallment(db).execute(installmentId, amountMinor = 3_000L)
+
+            val purchaseAfter = assertNotNull(db.transactionDao().getById(result.purchaseTransactionId))
+            assertEquals(-9_667L, purchaseAfter.amountMinor)
+            assertEquals(-9_667L, purchaseAfter.usdEquivalentMinor)
+            assertEquals(purchaseBefore.occurredAt, purchaseAfter.occurredAt)
+            assertEquals(-9_667L, db.accountDao().getById(result.casheaAccountId)!!.lastBalanceMinor)
+            assertEquals(3_000L, db.installmentDao().getById(installmentId)!!.amountMinor)
+        }
+    }
+
+    @Test
+    fun `editar cuota pagada con moneda sin tasa revierte todo`() {
+        runBlocking {
+            val db = newDb()
+            val checkingId = checking(db, balance = 10_000L)
+            val casheaId = cashea(db, balance = -5_000L)
+            val installmentId = installInstallment(db, casheaId, amount = 5_000L)
+            payInstallment(db).execute(installmentId, checkingId, 5_000L, 1_500L)
+            val paymentInTxId = assertNotNull(db.installmentDao().getById(installmentId)!!.paymentTxId)
+            val inTx = assertNotNull(db.transactionDao().getById(paymentInTxId))
+            val pair = assertNotNull(db.transferPairDao().getById(assertNotNull(inTx.transferPairId)))
+            val outTx = assertNotNull(db.transactionDao().getById(pair.outTransactionId))
+            db.transactionDao().update(outTx.copy(currency = "EUR"))
+
+            assertFailsWith<IllegalArgumentException> {
+                updateInstallment(db).execute(installmentId, amountMinor = 6_000L)
+            }
+
+            assertEquals(5_000L, db.installmentDao().getById(installmentId)!!.amountMinor)
+            assertEquals(5_000L, db.transactionDao().getById(paymentInTxId)!!.amountMinor)
+            assertEquals(-5_000L, db.transactionDao().getById(outTx.id)!!.amountMinor)
+            assertEquals(0L, db.accountDao().getById(casheaId)!!.lastBalanceMinor)
+            assertEquals(5_000L, db.accountDao().getById(checkingId)!!.lastBalanceMinor)
         }
     }
 

@@ -90,6 +90,26 @@ interface TransactionDao {
         sign: Long,
     ): List<TransactionEntity>
 
+    /** Candidatos bancarios parecidos a un movimiento manual en la misma cuenta. */
+    @Query(
+        "SELECT * FROM transactions WHERE id != :manualId AND accountId = :accountId " +
+            "AND currency = :currency COLLATE NOCASE AND source != 'MANUAL' AND transferPairId IS NULL " +
+            "AND category != 'TRANSFER' AND amountMinor * :sign > 0 " +
+            "AND occurredAt BETWEEN :from AND :to " +
+            "AND id NOT IN (SELECT paymentTxId FROM installments WHERE paymentTxId IS NOT NULL) " +
+            "AND id NOT IN (SELECT txId FROM personal_loan_payments WHERE txId IS NOT NULL) " +
+            "AND id NOT IN (SELECT txId FROM personal_loans WHERE txId IS NOT NULL) " +
+            "ORDER BY occurredAt DESC LIMIT 100"
+    )
+    suspend fun findManualBankCandidates(
+        accountId: Long,
+        manualId: Long,
+        sign: Long,
+        currency: String,
+        from: Long,
+        to: Long,
+    ): List<TransactionEntity>
+
     /** Filas sin equivalente USD (para el backfill al arrancar). */
     @Query("SELECT * FROM transactions WHERE usdEquivalentMinor IS NULL LIMIT :limit")
     suspend fun getMissingUsd(limit: Int): List<TransactionEntity>

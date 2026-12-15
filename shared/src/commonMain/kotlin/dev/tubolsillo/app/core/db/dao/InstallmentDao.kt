@@ -58,6 +58,12 @@ interface InstallmentDao {
     @Query("UPDATE installments SET status = 'PAID' WHERE id = :id")
     suspend fun markPaid(id: Long)
 
+    @Query("UPDATE installments SET amountMinor = :amountMinor WHERE id = :id")
+    suspend fun updateAmount(id: Long, amountMinor: Long)
+
+    @Query("UPDATE installments SET amountMinor = :amountMinor, dueAt = :dueAt WHERE id = :id")
+    suspend fun updateAmountAndDue(id: Long, amountMinor: Long, dueAt: Long)
+
     @Query("DELETE FROM installments WHERE id = :id")
     suspend fun deleteById(id: Long)
 

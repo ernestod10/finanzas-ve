@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -50,8 +51,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.tubolsillo.app.core.db.dao.TransactionWithTags
 import dev.tubolsillo.app.core.db.entity.AccountEntity
 import dev.tubolsillo.app.core.money.AmountNormalizer
+import dev.tubolsillo.app.core.money.Currency
+import dev.tubolsillo.app.core.money.MinorText
 import dev.tubolsillo.app.core.money.MoneyFormatter
 import dev.tubolsillo.app.core.time.MonthBuckets
 import dev.tubolsillo.app.core.time.nowMillis
@@ -60,6 +64,7 @@ import dev.tubolsillo.app.domain.model.Institution
 import dev.tubolsillo.app.domain.model.InstallmentLine
 import dev.tubolsillo.app.domain.model.InstallmentPaymentKind
 import dev.tubolsillo.app.domain.model.PurchaseGroup
+import dev.tubolsillo.app.ui.account.TagTransactionDialog
 import dev.tubolsillo.app.ui.components.AmountField
 import dev.tubolsillo.app.ui.components.ConfirmDeleteDialog
 import dev.tubolsillo.app.ui.components.EmptyState
@@ -99,10 +104,16 @@ fun PurchasesScreen(
     val account by viewModel.account.collectAsState()
     val transactions by viewModel.transactions.collectAsState()
     val liquidAccounts by viewModel.liquidAccounts.collectAsState()
+    val allTags by viewModel.allTags.collectAsState()
+    val categories by viewModel.categories.collectAsState()
+    val catById = remember(categories) { categories.associateBy { it.id } }
     var tab by rememberSaveable { mutableStateOf(0) }
     var showAdd by remember { mutableStateOf(false) }
     var paying by remember { mutableStateOf<PayTarget?>(null) }
     var deleting by remember { mutableStateOf<PurchaseGroup?>(null) }
+    var editingTx by remember { mutableStateOf<TransactionWithTags?>(null) }
+    var editingInstallment by remember { mutableStateOf<InstallmentLine?>(null) }
+    var savingInstallment by remember { mutableStateOf(false) }
     val expanded = remember { mutableStateMapOf<String, Boolean>() }
     val snackbar = LocalSnackbar.current
     val scope = rememberCoroutineScope()
@@ -192,6 +203,7 @@ fun PurchasesScreen(
                         onPay = { line ->
                             paying = PayTarget(credit, line, suggested = line.suggestedPayment != null)
                         },
+                        onEditInstallment = { line -> editingInstallment = line },
                         onDelete = { deleting = group },
                     )
                 }
@@ -216,6 +228,9 @@ fun PurchasesScreen(
                             TxRow(
                                 tx = tx,
                                 accountName = null,
+                                onClick = { editingTx = tx },
+                                categoryName = tx.transaction.categoryId?.let { catById[it]?.name },
+                                categoryColorHex = tx.transaction.categoryId?.let { catById[it]?.colorHex },
                                 showSeparator = index < recent.lastIndex,
                             )
                         }
@@ -320,7 +335,7 @@ fun PurchasesScreen(
                     scope.launch {
                         if (viewModel.deletePurchase(purchaseId)) {
                             snackbar?.show("Compra eliminada", "Deshacer") {
-                                scope.launch { viewModel.undoDelete(purchaseId) }
+                                viewModel.undoDelete(purchaseId)
                             }
                         }
                     }
@@ -328,6 +343,99 @@ fun PurchasesScreen(
                 onDismiss = { deleting = null },
             )
         }
+    }
+
+    editingTx?.let { tx ->
+        var hasInstallments by remember(tx.transaction.id) { mutableStateOf(false) }
+        var savingsMessage by remember(tx.transaction.id) { mutableStateOf<String?>(null) }
+        var loanMessage by remember(tx.transaction.id) { mutableStateOf<String?>(null) }
+        LaunchedEffect(tx.transaction.id) {
+            hasInstallments = viewModel.isPurchaseWithInstallments(tx.transaction.id)
+            savingsMessage = viewModel.savingsContributionMessage(tx.transaction.id)
+            loanMessage = viewModel.loanMovementMessage(tx.transaction.id)
+        }
+        TagTransactionDialog(
+            tx = tx,
+            allTags = allTags,
+            categories = categories,
+            accounts = listOfNotNull(account),
+            moveBlockedReason = "No se puede mover desde aquí.",
+            amountEditBlockedReason = movementAmountEditBlockedReason(
+                savingsMessage = savingsMessage,
+                loanMessage = loanMessage,
+                hasInstallments = hasInstallments,
+                isTransferLeg = tx.transaction.transferPairId != null,
+            ),
+            onDismiss = { editingTx = null },
+            onTag = { tagName, learn ->
+                viewModel.tagTransaction(tx.transaction.id, tagName, learn)
+                editingTx = null
+            },
+            onCategory = { categoryId ->
+                viewModel.setTransactionCategory(tx.transaction.id, categoryId)
+                editingTx = null
+            },
+            onSplits = { parts ->
+                viewModel.setSplits(tx.transaction.id, parts)
+                editingTx = null
+            },
+            onUpdateDetails = { newDesc, newMinor ->
+                viewModel.updateTransactionDetails(
+                    tx.transaction.id,
+                    newDesc,
+                    newMinor,
+                    tx.transaction.currency,
+                )
+                editingTx = null
+            },
+            onUpdateMovement = { newDesc, newMinor, newAt, newAccountId ->
+                viewModel.updateMovement(
+                    tx.transaction.id,
+                    newDesc,
+                    newMinor,
+                    tx.transaction.currency,
+                    newAt,
+                    newAccountId,
+                )
+                editingTx = null
+            },
+            onDelete = {
+                viewModel.deleteTransaction(tx.transaction.id)
+                editingTx = null
+                snackbar?.show(
+                    message = "Movimiento eliminado",
+                    actionLabel = "Deshacer",
+                ) { viewModel.undoDeleteTransaction(tx.transaction.id) }
+            },
+            deleteMessage = when {
+                hasInstallments -> "Se anularán también las cuotas y sus pagos."
+                savingsMessage != null -> "Se quitará también el aporte registrado en la meta."
+                else -> null
+            },
+        )
+    }
+
+    editingInstallment?.let { line ->
+        EditInstallmentDialog(
+            line = line,
+            saving = savingInstallment,
+            onDismiss = { if (!savingInstallment) editingInstallment = null },
+            onSave = { amountText, dueAt ->
+                val minor = AmountNormalizer.parseMinor(amountText, line.currency)
+                if (!savingInstallment && minor != null && minor > 0L) {
+                    savingInstallment = true
+                    scope.launch {
+                        try {
+                            if (viewModel.updateInstallment(line.id, minor, dueAt)) {
+                                editingInstallment = null
+                            }
+                        } finally {
+                            savingInstallment = false
+                        }
+                    }
+                }
+            },
+        )
     }
 }
 
@@ -431,6 +539,7 @@ private fun PurchaseCard(
     onMarkPaid: (InstallmentLine) -> Unit,
     onUndo: (InstallmentLine) -> Unit,
     onPay: (InstallmentLine) -> Unit,
+    onEditInstallment: (InstallmentLine) -> Unit,
     onDelete: (PurchaseGroup) -> Unit,
 ) {
     val pending = group.lines.filter { !it.isPaid }
@@ -492,7 +601,11 @@ private fun PurchaseCard(
                         modifier = Modifier.padding(top = 12.dp, bottom = 2.dp),
                     )
                     pending.forEach { line ->
-                        PendingLineRow(line = line, onMarkPaid = { onMarkPaid(line) })
+                        PendingLineRow(
+                            line = line,
+                            onMarkPaid = { onMarkPaid(line) },
+                            onEdit = { onEditInstallment(line) },
+                        )
                     }
                     nextPending?.let { line ->
                         SecondaryButton(
@@ -519,7 +632,11 @@ private fun PurchaseCard(
                         modifier = Modifier.padding(top = 14.dp, bottom = 2.dp),
                     )
                     paid.forEach { line ->
-                        PaidLineRow(line = line, onUndo = { onUndo(line) })
+                        PaidLineRow(
+                            line = line,
+                            onUndo = { onUndo(line) },
+                            onEdit = { onEditInstallment(line) },
+                        )
                     }
                 }
 
@@ -572,6 +689,7 @@ private fun PurchaseStatusChip(group: PurchaseGroup) {
 private fun PendingLineRow(
     line: InstallmentLine,
     onMarkPaid: () -> Unit,
+    onEdit: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -597,6 +715,11 @@ private fun PendingLineRow(
             )
         }
         TextButton(
+            onClick = onEdit,
+            contentPadding = PaddingValues(horizontal = 8.dp),
+            modifier = Modifier.heightIn(min = 48.dp),
+        ) { Text("Editar") }
+        TextButton(
             onClick = onMarkPaid,
             contentPadding = PaddingValues(horizontal = 8.dp),
             modifier = Modifier.heightIn(min = 48.dp),
@@ -608,6 +731,7 @@ private fun PendingLineRow(
 private fun PaidLineRow(
     line: InstallmentLine,
     onUndo: () -> Unit,
+    onEdit: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -636,11 +760,90 @@ private fun PaidLineRow(
             )
         }
         if (!line.isCaptured) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(
+                    onClick = onEdit,
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text("Editar") }
+                TextButton(
+                    onClick = onUndo,
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text("Deshacer") }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun EditInstallmentDialog(
+    line: InstallmentLine,
+    saving: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (amountText: String, dueAt: Long) -> Unit,
+) {
+    var amountText by remember(line.id) {
+        mutableStateOf(MinorText.of(line.amountMinor, Currency.of(line.currency)))
+    }
+    var dueAt by remember(line.id) { mutableStateOf(line.dueAt) }
+    var showDate by remember { mutableStateOf(false) }
+    val amountMinor = AmountNormalizer.parseMinor(amountText, line.currency)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Editar cuota " + line.numberInGroup) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                AmountField(
+                    value = amountText,
+                    onValueChange = { amountText = it },
+                    label = "Monto (" + line.currency + ")",
+                    currencyCode = line.currency,
+                )
+                TextButton(
+                    onClick = { showDate = true },
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Vencimiento: " + formatDate(dueAt))
+                }
+            }
+        },
+        confirmButton = {
             TextButton(
-                onClick = onUndo,
-                contentPadding = PaddingValues(horizontal = 8.dp),
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) { Text("Deshacer") }
+                enabled = !saving && amountMinor != null && amountMinor > 0L,
+                onClick = { amountMinor?.let { onSave(amountText, dueAt) } },
+            ) { Text("Guardar") }
+        },
+        dismissButton = {
+            TextButton(enabled = !saving, onClick = onDismiss) { Text("Cancelar") }
+        },
+    )
+
+    if (showDate) {
+        val picker = rememberDatePickerState(
+            initialSelectedDateMillis = MonthBuckets.toPickerMillis(dueAt),
+        )
+        DatePickerDialog(
+            onDismissRequest = { showDate = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        picker.selectedDateMillis?.let { picked ->
+                            val timeOfDay = dueAt - MonthBuckets.startOfDay(dueAt)
+                            dueAt = MonthBuckets.fromPickerMillis(picked) + timeOfDay
+                        }
+                        showDate = false
+                    },
+                ) { Text("Listo") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDate = false }) { Text("Cancelar") }
+            },
+        ) {
+            DatePicker(state = picker)
         }
     }
 }

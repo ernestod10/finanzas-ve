@@ -2,13 +2,16 @@ package dev.tubolsillo.app.ui.dashboard
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.tubolsillo.app.core.platform.UndoRunner
 import dev.tubolsillo.app.core.time.MonthBuckets
 import dev.tubolsillo.app.domain.repo.AccountRepository
+import dev.tubolsillo.app.domain.repo.CombineResult
 import dev.tubolsillo.app.domain.repo.DashboardData
 import dev.tubolsillo.app.domain.repo.DashboardRepository
 import dev.tubolsillo.app.domain.repo.PlanRepository
 import dev.tubolsillo.app.domain.repo.TagRepository
 import dev.tubolsillo.app.domain.repo.TransactionRepository
+import dev.tubolsillo.app.domain.usecase.BankMatchCandidate
 import dev.tubolsillo.app.domain.model.AccountKind
 import dev.tubolsillo.app.domain.model.Institution
 import dev.tubolsillo.app.domain.model.PlanMonthData
@@ -42,6 +45,7 @@ class DashboardViewModel(
     private val periodState: dev.tubolsillo.app.ui.period.PeriodState,
     settings: dev.tubolsillo.app.domain.repo.SettingsRepository,
     private val analyzer: dev.tubolsillo.app.domain.ai.CaptureAnalyzer,
+    private val undoRunner: UndoRunner,
 ) : ViewModel() {
 
     // --- Gemini Nano: alta en lenguaje natural y resumen del mes ---
@@ -291,7 +295,7 @@ class DashboardViewModel(
         category: TransactionCategory,
         userCategoryId: Long? = null,
         occurredAt: Long = dev.tubolsillo.app.core.time.nowMillis(),
-    ) {
+    ): Long? {
             val now = occurredAt
             val txId = transactionRepository.insertManual(
                 accountId = accountId,
@@ -311,6 +315,20 @@ class DashboardViewModel(
             if (userCategoryId != null) {
                 transactionRepository.setUserCategory(txId, userCategoryId, learnMerchant = true)
             }
+            return txId
+    }
+
+    /** Candidatos bancarios parecidos al manual recién guardado. */
+    suspend fun findBankMatches(manualTxId: Long): List<BankMatchCandidate> =
+        transactionRepository.findBankMatchesForManual(manualTxId)
+
+    /** Combina el manual con el banco elegido; null si ya no son combinables. */
+    suspend fun combineManualWithBank(manualTxId: Long, bankTxId: Long): CombineResult? =
+        transactionRepository.combineManualWithBank(manualTxId, bankTxId)
+
+    /** Deshace la combinación desde la snackbar, aunque la pantalla ya se haya cerrado. */
+    fun undoCombine(result: CombineResult) {
+        undoRunner.run { transactionRepository.undoCombine(result) }
     }
 
     /**

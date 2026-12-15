@@ -786,18 +786,20 @@ fun TagTransactionDialog(
             )
             when {
                 updateMovement != null -> TextButton(
-                    enabled = descText.isNotBlank() && parsedMinor != null,
+                    enabled = descText.isNotBlank() && parsedMinor != null && parsedMinor != 0L,
                     onClick = {
                         val minor = parsedMinor ?: return@TextButton
+                        if (minor == 0L) return@TextButton
                         val signed = if (isExpense) -kotlin.math.abs(minor) else kotlin.math.abs(minor)
                         updateMovement(descText.trim(), signed, occurredAt, targetAccountId)
                     },
                 ) { Text("Guardar cambios") }
 
                 updateDetails != null -> TextButton(
-                    enabled = descText.isNotBlank() && parsedMinor != null,
+                    enabled = descText.isNotBlank() && parsedMinor != null && parsedMinor != 0L,
                     onClick = {
                         val minor = parsedMinor ?: return@TextButton
+                        if (minor == 0L) return@TextButton
                         val signed = if (isExpense) -kotlin.math.abs(minor) else kotlin.math.abs(minor)
                         updateDetails(descText.trim(), signed)
                     },
