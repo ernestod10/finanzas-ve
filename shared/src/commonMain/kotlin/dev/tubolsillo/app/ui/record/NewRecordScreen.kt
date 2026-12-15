@@ -30,6 +30,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -56,11 +57,14 @@ import dev.tubolsillo.app.core.money.MinorText
 import dev.tubolsillo.app.core.time.MonthBuckets
 import dev.tubolsillo.app.core.time.nowMillis
 import dev.tubolsillo.app.domain.model.TransactionCategory
+import dev.tubolsillo.app.domain.usecase.BankMatchCandidate
 import dev.tubolsillo.app.ui.TestTags
 import dev.tubolsillo.app.ui.components.AmountDisplay
 import dev.tubolsillo.app.ui.components.AmountKeypad
 import dev.tubolsillo.app.ui.components.LocalSnackbar
+import dev.tubolsillo.app.ui.components.MoneyText
 import dev.tubolsillo.app.ui.components.dayLabel
+import dev.tubolsillo.app.ui.components.formatDate
 import dev.tubolsillo.app.ui.dashboard.AddAccountDialog
 import dev.tubolsillo.app.ui.dashboard.DashboardViewModel
 import dev.tubolsillo.app.ui.review.EntryDraftHolder
@@ -130,6 +134,11 @@ fun NewRecordScreen(
     var confirmDiscard by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf<String?>(null) }
+    var pendingMatches by remember { mutableStateOf<List<BankMatchCandidate>>(emptyList()) }
+    var pendingManualId by remember { mutableStateOf<Long?>(null) }
+    var pendingCloseAfter by remember { mutableStateOf(true) }
+    var selectedBankId by remember { mutableStateOf<Long?>(null) }
+    var combining by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
 
@@ -266,14 +275,26 @@ fun NewRecordScreen(
         else -> null
     }
 
+    fun finishWithoutDialog(closeAfter: Boolean, combined: Boolean = false) {
+        if (closeAfter) {
+            onDone()
+        } else {
+            amountText = ""
+            amountInText = ""
+            description = ""
+            describeText = ""
+            if (!combined) snackbar?.show("Guardado")
+        }
+    }
+
     fun triggerSave(closeAfter: Boolean) {
-        if (!canSave || saving) return
+        if (!canSave || saving || pendingMatches.isNotEmpty() || combining) return
         val acc = account ?: return
         val minor = amountMinor ?: return
         saving = true
         saveError = null
         scope.launch {
-            runCatching {
+            val manualTxId = runCatching {
                 when {
                     isTransfer -> {
                         val target = toAccount ?: error("Elige la cuenta de destino")
@@ -291,6 +312,7 @@ fun NewRecordScreen(
                             occurredAt = occurredAt,
                             description = effectiveDescription,
                         )
+                        null
                     }
 
                     isExpense && isBnpl && casheaEnabled -> {
@@ -306,6 +328,7 @@ fun NewRecordScreen(
                             userCategoryId = categoryId,
                             occurredAt = occurredAt,
                         )
+                        null
                     }
 
                     else -> {
@@ -321,19 +344,27 @@ fun NewRecordScreen(
                         )
                     }
                 }
-            }.onSuccess {
-                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                if (!isTransfer) settings.setLastAccountId(isExpense, acc.id)
-                if (closeAfter) {
-                    onDone()
-                } else {
-                    amountText = ""
-                    amountInText = ""
-                    description = ""
-                    describeText = ""
-                    snackbar?.show("Guardado")
+            }.getOrElse {
+                saveError = "No se pudo guardar. Inténtalo otra vez."
+                saving = false
+                return@launch
+            }
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            if (!isTransfer) settings.setLastAccountId(isExpense, acc.id)
+            if (manualTxId != null) {
+                val matches = runCatching {
+                    viewModel.findBankMatches(manualTxId)
+                }.getOrDefault(emptyList()).take(5)
+                if (matches.isNotEmpty()) {
+                    pendingManualId = manualTxId
+                    pendingMatches = matches
+                    pendingCloseAfter = closeAfter
+                    selectedBankId = matches.first().transaction.id
+                    saving = false
+                    return@launch
                 }
-            }.onFailure { saveError = "No se pudo guardar. Inténtalo otra vez." }
+            }
+            finishWithoutDialog(closeAfter)
             saving = false
         }
     }
@@ -363,7 +394,7 @@ fun NewRecordScreen(
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
             TextButton(
-                enabled = canSave && !saving,
+                enabled = canSave && !saving && pendingMatches.isEmpty() && !combining,
                 onClick = { triggerSave(true) },
                 modifier = Modifier.testTag(TestTags.RECORD_SAVE),
             ) { Text(if (saving) "Guardando…" else "Guardar", fontWeight = FontWeight.SemiBold) }
@@ -494,7 +525,7 @@ fun NewRecordScreen(
                 horizontalArrangement = Arrangement.End,
             ) {
                 TextButton(
-                    enabled = canSave && !saving,
+                    enabled = canSave && !saving && pendingMatches.isEmpty() && !combining,
                     onClick = { triggerSave(false) },
                 ) { Text("Guardar y otro") }
             }
@@ -595,6 +626,110 @@ fun NewRecordScreen(
             },
             dismissButton = {
                 TextButton(onClick = { confirmDiscard = false }) { Text("Seguir editando") }
+            },
+        )
+    }
+
+    if (pendingMatches.isNotEmpty()) {
+        val selected = pendingMatches.firstOrNull { it.transaction.id == selectedBankId }
+            ?: pendingMatches.first()
+        val dismissDialog = {
+            if (!combining) {
+                val close = pendingCloseAfter
+                pendingMatches = emptyList()
+                pendingManualId = null
+                finishWithoutDialog(close)
+            }
+        }
+        AlertDialog(
+            onDismissRequest = dismissDialog,
+            title = { Text("Se parece a esta transacción bancaria") },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        text = "¿Quieres combinarlos?",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    pendingMatches.forEach { candidate ->
+                        val bank = candidate.transaction
+                        val bankAccountName = accounts.firstOrNull { it.id == bank.accountId }?.name
+                            ?: account?.name ?: "Cuenta"
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = pendingMatches.size > 1 && !combining) {
+                                    selectedBankId = bank.id
+                                }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (pendingMatches.size > 1) {
+                                RadioButton(
+                                    selected = selected.transaction.id == bank.id,
+                                    onClick = { selectedBankId = bank.id },
+                                    enabled = !combining,
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = bank.description.ifBlank { "Movimiento bancario" },
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = bankAccountName + " · " + formatDate(bank.occurredAt),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                MoneyText(
+                                    amountMinor = bank.amountMinor,
+                                    currency = bank.currency,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    showSign = true,
+                                    colorize = true,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !combining,
+                    onClick = {
+                        val manualId = pendingManualId
+                        val bankTxId = selected.transaction.id
+                        if (manualId != null && !combining) {
+                            combining = true
+                            scope.launch {
+                                val result = runCatching {
+                                    viewModel.combineManualWithBank(manualId, bankTxId)
+                                }.getOrNull()
+                                if (result == null) {
+                                    combining = false
+                                    snackbar?.show("No se pudo combinar. Inténtalo otra vez.")
+                                } else {
+                                    val close = pendingCloseAfter
+                                    pendingMatches = emptyList()
+                                    pendingManualId = null
+                                    combining = false
+                                    snackbar?.show("Movimientos combinados", actionLabel = "Deshacer") {
+                                        viewModel.undoCombine(result)
+                                    }
+                                    finishWithoutDialog(close, combined = true)
+                                }
+                            }
+                        }
+                    },
+                ) { Text("Combinar") }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !combining,
+                    onClick = dismissDialog,
+                ) { Text("Dejar ambos") }
             },
         )
     }

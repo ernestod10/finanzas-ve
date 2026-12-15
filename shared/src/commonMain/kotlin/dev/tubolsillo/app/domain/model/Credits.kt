@@ -34,6 +34,7 @@ data class InstallmentLine(
     val groupSize: Int = 0,
     /** LINKED, REGISTERED o MARKED cuando la cuota está pagada. */
     val paymentKind: String? = null,
+    val paymentTxId: Long? = null,
     val paymentAccountName: String? = null,
     val paymentAt: Long? = null,
     val suggestedPayment: SuggestedPayment? = null,
@@ -236,6 +237,7 @@ object CreditsBuilder {
                 numberInGroup = group.indexOfFirst { it.id == installment.id } + 1,
                 groupSize = group.size,
                 paymentKind = installment.paymentKind,
+                paymentTxId = installment.paymentTxId,
                 paymentAccountName = bankLeg?.accountId?.let { accountsById[it]?.name },
                 paymentAt = bankLeg?.occurredAt
                     ?: if (installment.paymentKind == InstallmentPaymentKind.CAPTURED.key) {

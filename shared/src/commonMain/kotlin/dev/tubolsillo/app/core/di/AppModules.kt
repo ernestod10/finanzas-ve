@@ -41,9 +41,11 @@ import dev.tubolsillo.app.domain.usecase.CreateTransfer
 import dev.tubolsillo.app.domain.usecase.CurrencyConverter
 import dev.tubolsillo.app.domain.usecase.ImportBnplDebt
 import dev.tubolsillo.app.domain.usecase.PayInstallment
+import dev.tubolsillo.app.domain.usecase.UpdateInstallment
 import dev.tubolsillo.app.domain.usecase.CreatePersonalLoan
 import dev.tubolsillo.app.domain.usecase.RecordLoanPayment
 import dev.tubolsillo.app.domain.usecase.UpdatePersonalLoanStatus
+import dev.tubolsillo.app.core.platform.UndoRunner
 import dev.tubolsillo.app.domain.usecase.DeletePersonalLoan
 import dev.tubolsillo.app.domain.usecase.LinkCapturedCasheaPayment
 import dev.tubolsillo.app.domain.usecase.CancelCasheaPurchase
@@ -92,6 +94,7 @@ import org.koin.dsl.module
 /** Repositorios y casos de uso (singleton de dominio, inyección por constructor). */
 val domainModule = module {
     singleOf(::AccountRepository)
+    singleOf(::UndoRunner)
     singleOf(::CategoryRepository)
     singleOf(::BalanceRepository)
     singleOf(::BudgetRepository)
@@ -132,6 +135,7 @@ val domainModule = module {
     singleOf(::ImportBnplDebt)
     singleOf(::CreateTransfer)
     singleOf(::PayInstallment)
+    singleOf(::UpdateInstallment)
     singleOf(::LinkCapturedCasheaPayment)
     singleOf(::CancelCasheaPurchase)
     singleOf(::UsdBackfill)

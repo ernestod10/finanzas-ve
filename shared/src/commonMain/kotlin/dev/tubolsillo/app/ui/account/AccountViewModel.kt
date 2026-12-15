@@ -7,6 +7,7 @@ import dev.tubolsillo.app.core.db.dao.TransactionWithTags
 import dev.tubolsillo.app.core.db.entity.AccountEntity
 import dev.tubolsillo.app.core.db.entity.BalanceSnapshotEntity
 import dev.tubolsillo.app.core.money.AmountNormalizer
+import dev.tubolsillo.app.core.platform.UndoRunner
 import dev.tubolsillo.app.domain.model.AccountKind
 import dev.tubolsillo.app.domain.model.Institution
 import dev.tubolsillo.app.domain.model.SourceType
@@ -21,7 +22,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 
 class AccountViewModel(
@@ -36,6 +37,7 @@ class AccountViewModel(
     private val cancelCasheaPurchase: CancelCasheaPurchase,
     private val savingsRepository: dev.tubolsillo.app.domain.repo.SavingsRepository,
     private val personalLoanDao: PersonalLoanDao,
+    private val undoRunner: UndoRunner,
 ) : ViewModel() {
 
     val account: StateFlow<AccountEntity?> = accountRepository.observeById(accountId)
@@ -185,35 +187,40 @@ class AccountViewModel(
     }
 
     fun deleteTransaction(transactionId: Long) {
-        deleteJobs[transactionId] = viewModelScope.launch {
-            val cancelled = if (cancelCasheaPurchase.isPurchase(transactionId)) {
-                cancelCasheaPurchase.cancel(transactionId)
-            } else {
-                val snapshot = transactionRepository.snapshotForDelete(transactionId)
-                if (snapshot != null) transactionRepository.delete(transactionId)
-                snapshot
+        val done = CompletableDeferred<Unit>()
+        deleteJobs[transactionId] = done
+        undoRunner.run {
+            try {
+                val cancelled = if (cancelCasheaPurchase.isPurchase(transactionId)) {
+                    cancelCasheaPurchase.cancel(transactionId)
+                } else {
+                    val snapshot = transactionRepository.snapshotForDelete(transactionId)
+                    if (snapshot != null) transactionRepository.delete(transactionId)
+                    snapshot
+                }
+                if (cancelled == null) {
+                    deleted.remove(transactionId)
+                    deleteJobs.remove(transactionId)
+                } else {
+                    deleted[transactionId] = cancelled
+                }
+            } finally {
+                done.complete(Unit)
             }
-            if (cancelled == null) {
-                deleted.remove(transactionId)
-                deleteJobs.remove(transactionId)
-                return@launch
-            }
-            deleted[transactionId] = cancelled
         }
     }
 
     /** Restaura un movimiento borrado concreto (acción "Deshacer"). */
     fun undoDelete(transactionId: Long) {
-        val operation = deleteJobs[transactionId]
-        viewModelScope.launch {
-            operation?.join()
-            val snapshot = deleted[transactionId] ?: return@launch
-            transactionRepository.restore(snapshot)
+        undoRunner.run {
+            deleteJobs[transactionId]?.await()
+            val snapshot = deleted[transactionId] ?: return@run
+            runCatching { transactionRepository.restore(snapshot) }
             deleted.remove(transactionId)
             deleteJobs.remove(transactionId)
         }
     }
 
-    private val deleteJobs = mutableMapOf<Long, Job>()
+    private val deleteJobs = mutableMapOf<Long, CompletableDeferred<Unit>>()
     private val deleted = mutableMapOf<Long, DeletedTransaction>()
 }
