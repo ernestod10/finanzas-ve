@@ -3,6 +3,7 @@ package dev.tubolsillo.app.domain.repo
 import dev.tubolsillo.app.core.db.dao.SavingsGoalDao
 import dev.tubolsillo.app.core.db.entity.SavingsContributionEntity
 import dev.tubolsillo.app.core.db.entity.SavingsGoalEntity
+import dev.tubolsillo.app.core.money.MinorConversion
 import dev.tubolsillo.app.core.time.nowMillis
 import dev.tubolsillo.app.domain.model.SavingsBuilder
 import dev.tubolsillo.app.domain.model.SavingsGoalView
@@ -11,6 +12,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
+
+/** Resultado de un aporte que descuenta una cuenta. */
+data class SavingsContributionResult(
+    val contributionId: Long,
+    val transactionId: Long?,
+    val debitMinor: Long?,
+    val debitCurrency: String?,
+    val accountName: String?,
+)
 
 /** Objetivos de ahorro y sus aportes (todo local, sin cuentas ni backend). */
 class SavingsRepository(
@@ -72,6 +82,58 @@ class SavingsRepository(
                 contributedAt = nowMillis(),
                 txId = txId,
             )
+        )
+    }
+
+    /**
+     * Aporte en la moneda de la meta descontado de una cuenta (misma moneda o
+     * convertido con [usdPerUnit]). Devuelve null si la cuenta no existe o no
+     * hay tasa para convertir.
+     */
+    suspend fun contributeFromAccount(
+        goalId: Long,
+        goalName: String,
+        goalCurrency: String,
+        amountMinor: Long,
+        accountId: Long,
+        usdPerUnit: Map<String, Double>,
+    ): SavingsContributionResult? {
+        val account = accountRepository.getById(accountId) ?: return null
+        if (!account.isActive) return null
+        val debit = if (account.currency.equals(goalCurrency, ignoreCase = true)) {
+            amountMinor
+        } else {
+            MinorConversion.convert(
+                amountMinor = amountMinor,
+                fromCurrency = goalCurrency,
+                toCurrency = account.currency,
+                usdPerUnit = usdPerUnit,
+            ) ?: return null
+        }
+        if (debit <= 0) return null
+        val signed = -kotlin.math.abs(debit)
+        val txId = transactionRepository.insertManual(
+            accountId = account.id,
+            amountMinor = signed,
+            currencyCode = account.currency,
+            description = "Aporte a $goalName",
+            category = TransactionCategory.TRANSFER,
+        )
+        accountRepository.applyTransactionDelta(account.id, signed, account.currency)
+        val contributionId = savingsGoalDao.insertContribution(
+            SavingsContributionEntity(
+                goalId = goalId,
+                amountMinor = kotlin.math.abs(amountMinor),
+                contributedAt = nowMillis(),
+                txId = txId,
+            )
+        )
+        return SavingsContributionResult(
+            contributionId = contributionId,
+            transactionId = txId,
+            debitMinor = debit,
+            debitCurrency = account.currency,
+            accountName = account.name,
         )
     }
 

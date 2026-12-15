@@ -1,7 +1,9 @@
 package dev.tubolsillo.app.ui.components
 
 import kotlin.test.Test
+import dev.tubolsillo.app.core.money.MoneyFormatter
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class FormattingTest {
 
@@ -20,5 +22,14 @@ class FormattingTest {
         assertEquals("hace 29 días", relativeTime(now - 29L * 86_400_000, now))
         val old = now - 30L * 86_400_000
         assertEquals("el " + formatDate(old), relativeTime(old, now))
+    }
+
+    @Test
+    fun `tasas en bolivares de cuatro cifras se formatean completas`() {
+        val first = MoneyFormatter.formatMinor(101_358L, "VES")
+        val second = MoneyFormatter.formatMinor(106_021L, "VES")
+        assertEquals("Bs. 1.013,58", first)
+        assertEquals("Bs. 1.060,21", second)
+        assertTrue(first.isNotBlank() && second.isNotBlank())
     }
 }

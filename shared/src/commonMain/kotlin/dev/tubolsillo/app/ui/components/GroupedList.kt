@@ -107,6 +107,7 @@ fun GroupHeaderAction(
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
             color = MaterialTheme.colorScheme.primary,
             modifier = Modifier
+                .heightIn(min = 48.dp)
                 .clickable(onClick = onAction)
                 .padding(start = 12.dp, top = 8.dp, bottom = 8.dp),
         )
@@ -201,7 +202,7 @@ fun DisclosureChevron() {
     Text(
         text = "›",
         style = MaterialTheme.typography.titleLarge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.size(14.dp, 22.dp),
     )
 }

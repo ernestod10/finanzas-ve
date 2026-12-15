@@ -121,7 +121,7 @@ object Routes {
     const val SAVINGS = "savings"
     const val LOANS = "loans"
     const val PLAN = "plan"
-    const val RECORD = "record/{income}?scan={scan}"
+    const val RECORD = "record/{income}?scan={scan}&repeat={repeat}"
     const val REVIEW = "review"
     const val INVOICE = "invoice"
     const val SCREENSHOT_IMPORT = "screenshot_import"
@@ -136,8 +136,9 @@ object Routes {
      * Alta manual: [income] preselecciona Ingreso en vez de Gasto y [scan]
      * abre el escáner de factura apenas entra (lo usa el menú del "+").
      */
-    fun record(income: Boolean, scan: Boolean = false) =
-        "record/" + (if (income) 1 else 0) + "?scan=" + (if (scan) 1 else 0)
+    fun record(income: Boolean, scan: Boolean = false, repeat: Boolean = false) =
+        "record/" + (if (income) 1 else 0) + "?scan=" + (if (scan) 1 else 0) +
+            "&repeat=" + (if (repeat) 1 else 0)
 }
 
 /** Empuje al estilo iOS: 260ms ágil a 120Hz, la anterior se corre un tercio sin recrear objetos. */
@@ -232,6 +233,8 @@ fun TubolsilloNavHost(
 
     // Petición one-shot de sub-pestaña de Inicio: 0 = disponible, 1 = presupuesto.
     var initialTabRequest by remember { mutableStateOf<Int?>(null) }
+    // Desde Inicio: llevar el pager a Menú y desplazar hasta Respaldo.
+    var focusBackupRequest by remember { mutableStateOf(false) }
 
     // El widget de disponible vuelve al pager y a la pestaña de disponible.
     androidx.compose.runtime.LaunchedEffect(openHome) {
@@ -352,6 +355,12 @@ fun TubolsilloNavHost(
                         navController = navController,
                         initialTabRequest = initialTabRequest,
                         onInitialTabApplied = { initialTabRequest = null },
+                        onOpenBackupSettings = {
+                            focusBackupRequest = true
+                            selectTab(3)
+                        },
+                        focusBackupRequest = focusBackupRequest,
+                        onBackupFocused = { focusBackupRequest = false },
                     )
                     dev.tubolsillo.app.ui.assistant.AssistantOverlay()
                 }
@@ -401,11 +410,13 @@ fun TubolsilloNavHost(
                 arguments = listOf(
                     navArgument("income") { type = NavType.IntType },
                     navArgument("scan") { type = NavType.IntType; defaultValue = 0 },
+                    navArgument("repeat") { type = NavType.IntType; defaultValue = 0 },
                 ),
             ) { entry ->
                 NewRecordScreen(
                     initialIncome = (entry.arguments?.getInt("income") ?: 0) == 1,
                     initialScan = (entry.arguments?.getInt("scan") ?: 0) == 1,
+                    repeatLast = (entry.arguments?.getInt("repeat") ?: 0) == 1,
                     onDone = { navController.popBackStack() },
                 )
             }
@@ -558,6 +569,9 @@ private fun TabPager(
     navController: NavHostController,
     initialTabRequest: Int?,
     onInitialTabApplied: () -> Unit,
+    onOpenBackupSettings: () -> Unit,
+    focusBackupRequest: Boolean,
+    onBackupFocused: () -> Unit,
 ) {
     // Un solo DashboardViewModel para Inicio y Estadísticas: comparten período y
     // datos, así no hay dos consultas ni dos cálculos para lo mismo.
@@ -582,9 +596,11 @@ private fun TabPager(
                     navController.navigate(route)
                 },
                 onNewRecord = { income -> navController.navigate(Routes.record(income)) },
+                onRepeatLastExpense = { navController.navigate(Routes.record(false, repeat = true)) },
                 onOpenPlan = { navController.navigate(Routes.PLAN) },
                 onOpenRates = { navController.navigate(Routes.RATES) },
                 onOpenCredits = { navController.navigate(Routes.CREDITS) },
+                onConfigureBackup = onOpenBackupSettings,
                 onManageCategories = { navController.navigate(Routes.CATEGORIES) },
                 initialTab = initialTabRequest,
                 onInitialTabApplied = onInitialTabApplied,
@@ -613,6 +629,8 @@ private fun TabPager(
                 onCsvImportClick = { navController.navigate(Routes.CSV_IMPORT) },
                 onScreenshotImportClick = { navController.navigate(Routes.SCREENSHOT_IMPORT) },
                 onArchivedAccountsClick = { navController.navigate(Routes.ARCHIVED_ACCOUNTS) },
+                focusBackup = focusBackupRequest,
+                onBackupFocused = onBackupFocused,
             )
         }
     }

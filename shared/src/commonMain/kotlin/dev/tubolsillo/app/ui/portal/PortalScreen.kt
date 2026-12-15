@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.tubolsillo.app.data.source.portal.PortalImportResult
 import dev.tubolsillo.app.domain.model.Institution
+import dev.tubolsillo.app.domain.repo.SyncHealthSources
 import dev.tubolsillo.app.ui.components.GroupFooter
 import dev.tubolsillo.app.ui.components.GroupHeader
 import dev.tubolsillo.app.ui.components.GroupSeparator
@@ -51,6 +53,7 @@ fun PortalScreen(
     val banks by viewModel.banks.collectAsState()
     val busyKey by viewModel.busyKey.collectAsState()
     val message by viewModel.message.collectAsState()
+    val healthBySource by viewModel.health.collectAsState()
 
     IOSScreen(
         title = "Portales",
@@ -70,6 +73,7 @@ fun PortalScreen(
                 banks.forEachIndexed { index, state ->
                     BankPortalRow(
                         state = state,
+                        health = healthBySource[SyncHealthSources.portal(state.institution.key)],
                         busy = busyKey == state.institution.key,
                         anyBusy = busyKey != null,
                         onLink = { viewModel.link(state.institution) },
@@ -95,6 +99,7 @@ fun PortalScreen(
 @Composable
 private fun BankPortalRow(
     state: BankPortalState,
+    health: dev.tubolsillo.app.domain.repo.SourceHealth?,
     busy: Boolean,
     anyBusy: Boolean,
     onLink: () -> Unit,
@@ -124,6 +129,13 @@ private fun BankPortalRow(
                         LinkStatus.UNLINKED -> MaterialTheme.colorScheme.onSurfaceVariant
                     },
                 )
+                health?.lastError?.let { error ->
+                    Text(
+                        text = "Último error: $error",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
             }
             if (busy) {
                 CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
@@ -144,16 +156,25 @@ private fun BankPortalRow(
                 enabled = !anyBusy,
             ) {
                 Text(
-                    when (state.status) {
-                        LinkStatus.UNLINKED -> "Vincular"
-                        LinkStatus.LINKED -> "Consultar"
-                        LinkStatus.EXPIRED -> "Reconectar"
+                    when {
+                        state.status == LinkStatus.UNLINKED -> "Vincular"
+                        state.status == LinkStatus.EXPIRED -> "Reconectar"
+                        health != null && health.consecutiveFailures > 0 -> "Reintentar"
+                        else -> "Consultar"
                     }
                 )
             }
             if (state.status != LinkStatus.UNLINKED) {
-                TextButton(onClick = onLink, enabled = !anyBusy) { Text("Re-vincular") }
-                TextButton(onClick = onUnlink, enabled = !anyBusy) { Text("Quitar") }
+                TextButton(
+                    onClick = onLink,
+                    enabled = !anyBusy,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text("Re-vincular") }
+                TextButton(
+                    onClick = onUnlink,
+                    enabled = !anyBusy,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text("Quitar") }
             }
         }
     }

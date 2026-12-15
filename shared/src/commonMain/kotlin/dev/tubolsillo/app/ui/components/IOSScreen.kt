@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -63,7 +64,7 @@ fun IOSScreen(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = 44.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(top = 48.dp, bottom = 96.dp),
         ) {
             item(key = "__status_spacer", contentType = "spacer") {
                 Box(modifier = Modifier.statusBarsPadding())
@@ -97,7 +98,7 @@ fun IOSScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .height(44.dp)
+                    .heightIn(min = 48.dp)
                     .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -105,6 +106,7 @@ fun IOSScreen(
                     if (onBack != null) {
                         Row(
                             modifier = Modifier
+                                .heightIn(min = 48.dp)
                                 .clickableRow(onBack)
                                 .padding(horizontal = 6.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,

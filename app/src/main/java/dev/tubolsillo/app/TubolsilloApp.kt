@@ -69,6 +69,10 @@ class TubolsilloApp : Application(), Configuration.Provider {
                     koin.get<dev.tubolsillo.app.core.platform.BackgroundScheduler>()
                         .scheduleAutoBackup(settings.autoBackupFrequencyNow())
                 }
+                if (settings.savingsAutoContributionsNow().any { it.enabled }) {
+                    koin.get<dev.tubolsillo.app.core.platform.BackgroundScheduler>()
+                        .scheduleSavingsAutoContribution()
+                }
             }
         }
     }
@@ -88,6 +92,8 @@ class BinanceWorkerFactory : WorkerFactory() {
             dev.tubolsillo.app.data.source.backup.AutoBackupWorker(appContext, workerParameters)
         dev.tubolsillo.app.data.source.rates.RatesWorker::class.java.name ->
             dev.tubolsillo.app.data.source.rates.RatesWorker(appContext, workerParameters)
+        dev.tubolsillo.app.data.source.savings.SavingsAutoContributionWorker::class.java.name ->
+            dev.tubolsillo.app.data.source.savings.SavingsAutoContributionWorker(appContext, workerParameters)
         else -> null
     }
 }

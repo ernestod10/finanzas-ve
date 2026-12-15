@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -38,6 +40,7 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -57,6 +60,7 @@ import dev.tubolsillo.app.core.money.MinorText
 import dev.tubolsillo.app.core.time.MonthBuckets
 import dev.tubolsillo.app.core.time.nowMillis
 import dev.tubolsillo.app.domain.model.TransactionCategory
+import dev.tubolsillo.app.domain.repo.RecordDraft
 import dev.tubolsillo.app.domain.usecase.BankMatchCandidate
 import dev.tubolsillo.app.ui.TestTags
 import dev.tubolsillo.app.ui.components.AmountDisplay
@@ -87,11 +91,13 @@ fun NewRecordScreen(
     initialIncome: Boolean,
     onDone: () -> Unit,
     initialScan: Boolean = false,
+    repeatLast: Boolean = false,
     viewModel: DashboardViewModel = koinViewModel(),
 ) {
     val dashboard by viewModel.dashboard.collectAsState()
     val categories by viewModel.categories.collectAsState()
     val accounts = dashboard?.accounts ?: emptyList()
+    val lastManualExpense by viewModel.lastManualExpense.collectAsState()
 
     // Si venimos de la cola de revisión, el formulario arranca con lo que el
     // modelo leyó; el usuario lo corrige y confirma.
@@ -120,20 +126,35 @@ fun NewRecordScreen(
     var showCategories by remember { mutableStateOf(false) }
     var showDate by remember { mutableStateOf(false) }
     var describeText by rememberSaveable { mutableStateOf("") }
+    var recentCategoryIds by remember { mutableStateOf<List<Long>>(emptyList()) }
+    var recentsRefreshKey by remember { mutableIntStateOf(0) }
+    var draftRecovered by remember { mutableStateOf(false) }
+    var draftLoadDone by remember { mutableStateOf(false) }
+    var pendingAccountId by remember { mutableStateOf<Long?>(null) }
+    var pendingToAccountId by remember { mutableStateOf<Long?>(null) }
+    var repeatApplied by remember { mutableStateOf(false) }
 
     var scanError by remember { mutableStateOf<String?>(null) }
     val snackbar = LocalSnackbar.current
     val rates by viewModel.rates.collectAsState()
 
     // Instantánea inicial para saber si hay cambios sin guardar.
-    val initialAmount = remember { amountText }
-    val initialAmountIn = remember { amountInText }
-    val initialDescription = remember { description }
+    var initialAmount by remember { mutableStateOf(amountText) }
+    var initialAmountIn by remember { mutableStateOf(amountInText) }
+    var initialDescription by remember { mutableStateOf(description) }
+    var initialRecordType by remember { mutableStateOf(recordType) }
+    var initialCategoryId by remember { mutableStateOf(categoryId) }
+    var initialAccountId by remember { mutableStateOf(accountId) }
+    var initialToAccountId by remember { mutableStateOf(transferToAccountId) }
+    var initialOccurredAt by remember { mutableStateOf(occurredAt) }
     val dirty = amountText != initialAmount || amountInText != initialAmountIn ||
-        description != initialDescription
+        description != initialDescription || recordType != initialRecordType ||
+        categoryId != initialCategoryId || accountId != initialAccountId ||
+        transferToAccountId != initialToAccountId || occurredAt != initialOccurredAt
     var confirmDiscard by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf<String?>(null) }
+    var lastSaveCloseAfter by remember { mutableStateOf(true) }
     var pendingMatches by remember { mutableStateOf<List<BankMatchCandidate>>(emptyList()) }
     var pendingManualId by remember { mutableStateOf<Long?>(null) }
     var pendingCloseAfter by remember { mutableStateOf(true) }
@@ -215,21 +236,127 @@ fun NewRecordScreen(
 
     // Cuenta inicial: la última usada para esta dirección; si no hay, la
     // primera que no sea de deuda (antes abría en Cashea por orden de lista).
-    androidx.compose.runtime.LaunchedEffect(accounts, isExpense) {
+    androidx.compose.runtime.LaunchedEffect(accounts, isExpense, accountId) {
         if (accountId == null && accounts.isNotEmpty()) {
             val saved = settings.lastAccountId(isExpense)
-            accountId = accounts.firstOrNull { it.id == saved }?.id
+            val chosen = accounts.firstOrNull { it.id == saved }?.id
                 ?: accounts.firstOrNull {
                     !dev.tubolsillo.app.domain.model.AccountKind.fromKey(it.kind).isDebt
                 }?.id
                 ?: accounts.first().id
+            accountId = chosen
+            initialAccountId = chosen
         }
     }
 
     // Destino por defecto: la primera cuenta distinta de la de origen.
-    androidx.compose.runtime.LaunchedEffect(accounts, isTransfer, account?.id) {
+    androidx.compose.runtime.LaunchedEffect(accounts, isTransfer, account?.id, transferToAccountId) {
         if (isTransfer && transferToAccountId == null) {
-            transferToAccountId = accounts.firstOrNull { it.id != account?.id }?.id
+            val chosen = accounts.firstOrNull { it.id != account?.id }?.id
+            transferToAccountId = chosen
+            initialToAccountId = chosen
+        }
+    }
+
+    // Borrador guardado por tipo: se recupera al abrir (salvo si el alta viene
+    // de revisión, factura, escáner o "Repetir último gasto").
+    val draftRestoreAttempted = remember { mutableSetOf<String>() }
+    androidx.compose.runtime.LaunchedEffect(recordType, repeatLast) {
+        if (repeatLast || draft != null || initialScan) {
+            draftLoadDone = true
+            return@LaunchedEffect
+        }
+        val kind = RecordDraft.kindOf(isTransfer, recordType == 1)
+        if (!draftRestoreAttempted.add(kind)) return@LaunchedEffect
+        if (amountText.isNotBlank() || amountInText.isNotBlank() || description.isNotBlank()) {
+            draftLoadDone = true
+            return@LaunchedEffect
+        }
+        val loaded = settings.loadRecordDraft(kind)
+        if (loaded != null) {
+            val loadedType = if (loaded.isTransfer) 2 else if (loaded.income) 1 else 0
+            recordType = loadedType
+            amountText = loaded.amountText
+            amountInText = loaded.amountInText
+            description = loaded.description
+            categoryId = loaded.categoryId
+            occurredAt = loaded.occurredAt ?: occurredAt
+            initialRecordType = loadedType
+            initialAmount = loaded.amountText
+            initialAmountIn = loaded.amountInText
+            initialDescription = loaded.description
+            initialCategoryId = loaded.categoryId
+            initialOccurredAt = occurredAt
+            pendingAccountId = loaded.accountId
+            pendingToAccountId = if (loaded.isTransfer) loaded.toAccountId else null
+            draftRecovered = true
+        } else {
+            draftRecovered = false
+        }
+        draftLoadDone = true
+    }
+
+    // "Repetir último gasto": precarga la última transacción manual de gasto
+    // con fecha de hoy.
+    androidx.compose.runtime.LaunchedEffect(repeatLast, lastManualExpense) {
+        if (!repeatLast || repeatApplied) return@LaunchedEffect
+        val last = lastManualExpense ?: return@LaunchedEffect
+        repeatApplied = true
+        recordType = 0
+        val txCurrency = Currency.of(last.currency)
+        amountText = MinorText.of(abs(last.amountMinor), txCurrency)
+        description = last.description
+        categoryId = last.categoryId
+        occurredAt = nowMillis()
+        initialRecordType = 0
+        initialAmount = amountText
+        initialDescription = description
+        initialCategoryId = last.categoryId
+        initialOccurredAt = occurredAt
+        pendingAccountId = last.accountId
+        draftRecovered = false
+    }
+
+    // Resuelve las cuentas del borrador o del último gasto cuando ya cargaron.
+    androidx.compose.runtime.LaunchedEffect(accounts, pendingAccountId, pendingToAccountId) {
+        if (accounts.isEmpty()) return@LaunchedEffect
+        pendingAccountId?.let { wanted ->
+            pendingAccountId = null
+            if (accounts.any { it.id == wanted }) {
+                accountId = wanted
+                initialAccountId = wanted
+            }
+        }
+        pendingToAccountId?.let { wanted ->
+            pendingToAccountId = null
+            if (accounts.any { it.id == wanted } && wanted != accountId) {
+                transferToAccountId = wanted
+                initialToAccountId = wanted
+            }
+        }
+    }
+
+    // Categorías recientes del tipo actual; si no hay categoría elegida se
+    // preselecciona la última usada.
+    androidx.compose.runtime.LaunchedEffect(
+        categories,
+        isExpense,
+        isTransfer,
+        draftLoadDone,
+        recentsRefreshKey,
+    ) {
+        if (isTransfer) return@LaunchedEffect
+        val ids = settings.recentCategoryIds(isExpense)
+        recentCategoryIds = ids
+        if (!draftLoadDone) return@LaunchedEffect
+        if (!repeatLast && categoryId == null) {
+            val lastExisting = ids.firstNotNullOfOrNull { id ->
+                categories.firstOrNull { it.id == id }?.id
+            }
+            if (lastExisting != null) {
+                categoryId = lastExisting
+                initialCategoryId = lastExisting
+            }
         }
     }
 
@@ -262,16 +389,41 @@ fun NewRecordScreen(
             else -> "Ingreso"
         }
     val effectiveDescription = description.trim().ifBlank { fallbackDescription }
+    val recentCategories = recentCategoryIds
+        .mapNotNull { id -> categories.firstOrNull { it.id == id } }
+        .distinctBy { it.id }
+        .take(4)
+
+    val noConversionRate = isTransfer && differentCurrencies && account != null && toAccount != null &&
+        amountMinor != null && abs(amountMinor) > 0L &&
+        TransferPreview.convertMinor(
+            amountMinor = abs(amountMinor),
+            from = Currency.of(account.currency),
+            to = Currency.of(toAccount.currency),
+            rates = rates,
+        ) == null
 
     // Por qué no se puede guardar todavía: sin esto el botón apagado no dice nada.
     val missing = when {
-        account == null -> "Elige la cuenta para guardar"
+        account == null ->
+            if (isTransfer) "Elige la cuenta de origen para guardar" else "Elige la cuenta para guardar"
         isTransfer && toAccount == null -> "Elige la cuenta de destino"
         isTransfer && toAccount != null && account.id == toAccount.id ->
             "La cuenta de destino debe ser distinta"
-        amountMinor == null || amountMinor == 0L -> "Escribe el monto"
-        isTransfer && differentCurrencies && (amountInMinor == null || amountInMinor == 0L) ->
-            "Revisa el monto de entrada"
+        amountText.isBlank() -> "Escribe el monto para guardar"
+        amountMinor == null ->
+            "El monto no es válido para " + currency + ". Revisa que uses solo números y coma decimal."
+        amountMinor == 0L -> "El monto debe ser mayor que cero"
+        isTransfer && differentCurrencies && toAccount != null -> when {
+            amountInText.isBlank() && noConversionRate ->
+                "No hay tasa de cambio para " + toAccount.currency +
+                    ". Actualiza las tasas o escribe el monto de entrada."
+            amountInText.isBlank() -> "Escribe el monto de entrada en " + toAccount.currency
+            amountInMinor == null ->
+                "El monto de entrada no es válido para " + toAccount.currency + "."
+            amountInMinor == 0L -> "El monto de entrada debe ser mayor que cero"
+            else -> null
+        }
         else -> null
     }
 
@@ -283,6 +435,9 @@ fun NewRecordScreen(
             amountInText = ""
             description = ""
             describeText = ""
+            initialAmount = ""
+            initialAmountIn = ""
+            initialDescription = ""
             if (!combined) snackbar?.show("Guardado")
         }
     }
@@ -291,8 +446,11 @@ fun NewRecordScreen(
         if (!canSave || saving || pendingMatches.isNotEmpty() || combining) return
         val acc = account ?: return
         val minor = amountMinor ?: return
+        val kind = RecordDraft.kindOf(isTransfer, recordType == 1)
+        val validCategoryId = categoryId?.takeIf { id -> categories.any { it.id == id } }
         saving = true
         saveError = null
+        lastSaveCloseAfter = closeAfter
         scope.launch {
             val manualTxId = runCatching {
                 when {
@@ -325,7 +483,7 @@ fun NewRecordScreen(
                             currencyCode = acc.currency,
                             description = effectiveDescription,
                             category = TransactionCategory.MERCHANT,
-                            userCategoryId = categoryId,
+                            userCategoryId = validCategoryId,
                             occurredAt = occurredAt,
                         )
                         null
@@ -339,18 +497,21 @@ fun NewRecordScreen(
                             currencyCode = acc.currency,
                             description = effectiveDescription,
                             category = TransactionCategory.MERCHANT,
-                            userCategoryId = categoryId,
+                            userCategoryId = validCategoryId,
                             occurredAt = occurredAt,
                         )
                     }
                 }
-            }.getOrElse {
-                saveError = "No se pudo guardar. Inténtalo otra vez."
+            }.getOrElse { error ->
+                saveError = manualSaveErrorMessage(error)
                 saving = false
                 return@launch
             }
             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
             if (!isTransfer) settings.setLastAccountId(isExpense, acc.id)
+            settings.clearRecordDraft(kind)
+            draftRecovered = false
+            recentsRefreshKey += 1
             if (manualTxId != null) {
                 val matches = runCatching {
                     viewModel.findBankMatches(manualTxId)
@@ -398,6 +559,51 @@ fun NewRecordScreen(
                 onClick = { triggerSave(true) },
                 modifier = Modifier.testTag(TestTags.RECORD_SAVE),
             ) { Text(if (saving) "Guardando…" else "Guardar", fontWeight = FontWeight.SemiBold) }
+        }
+
+        if (draftRecovered) {
+            Surface(
+                shape = TubolsilloShapes.field,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Borrador recuperado",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        onClick = {
+                            val kind = RecordDraft.kindOf(isTransfer, recordType == 1)
+                            scope.launch { settings.clearRecordDraft(kind) }
+                            draftRecovered = false
+                            amountText = ""
+                            amountInText = ""
+                            description = ""
+                            categoryId = null
+                            occurredAt = nowMillis()
+                            accountId = null
+                            transferToAccountId = null
+                            pendingAccountId = null
+                            pendingToAccountId = null
+                            initialAmount = ""
+                            initialAmountIn = ""
+                            initialDescription = ""
+                            initialCategoryId = null
+                            initialAccountId = null
+                            initialToAccountId = null
+                            initialOccurredAt = occurredAt
+                        },
+                    ) { Text("Descartar") }
+                }
+            }
         }
 
         if (!canSave) {
@@ -456,11 +662,22 @@ fun NewRecordScreen(
         }
 
         saveError?.let { message ->
-            Text(
-                text = message,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = { triggerSave(lastSaveCloseAfter) },
+                    enabled = canSave && !saving && pendingMatches.isEmpty() && !combining,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text("Reintentar") }
+            }
         }
         Spacer(Modifier.height(8.dp))
         TypeSegment(selected = recordType, onChange = { recordType = it })
@@ -551,6 +768,19 @@ fun NewRecordScreen(
         }
         if (!isTransfer) {
             Spacer(Modifier.height(8.dp))
+            if (recentCategories.isNotEmpty()) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(recentCategories, key = { it.id }) { category ->
+                        androidx.compose.material3.FilterChip(
+                            selected = categoryId == category.id,
+                            onClick = { categoryId = category.id },
+                            label = { Text(category.name) },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
             SelectorRow(
                 icon = { Icon(Icons.Filled.Category, null, tint = MaterialTheme.colorScheme.primary) },
                 label = categories.firstOrNull { it.id == categoryId }?.name ?: "Sin categoría",
@@ -604,6 +834,7 @@ fun NewRecordScreen(
                             selected = casheaInstallments == option,
                             onClick = { casheaInstallments = option },
                             label = { Text(option.toString()) },
+                            modifier = Modifier.heightIn(min = 48.dp),
                         )
                     }
                 }
@@ -615,14 +846,41 @@ fun NewRecordScreen(
         AlertDialog(
             onDismissRequest = { confirmDiscard = false },
             title = { Text("¿Descartar cambios?") },
-            text = { Text("Lo que escribiste no se ha guardado.") },
+            text = { Text("Lo que escribiste no se ha guardado. Puedes guardarlo como borrador para continuar después.") },
             confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmDiscard = false
-                        onDone()
-                    },
-                ) { Text("Descartar", color = MaterialTheme.colorScheme.error) }
+                Row {
+                    TextButton(
+                        onClick = {
+                            val kind = RecordDraft.kindOf(isTransfer, recordType == 1)
+                            scope.launch {
+                                settings.clearRecordDraft(kind)
+                                confirmDiscard = false
+                                onDone()
+                            }
+                        },
+                    ) { Text("Descartar", color = MaterialTheme.colorScheme.error) }
+                    TextButton(
+                        onClick = {
+                            val kind = RecordDraft.kindOf(isTransfer, recordType == 1)
+                            val toSave = RecordDraft(
+                                isTransfer = isTransfer,
+                                income = recordType == 1,
+                                accountId = accountId ?: account?.id,
+                                toAccountId = transferToAccountId,
+                                amountText = amountText,
+                                amountInText = amountInText,
+                                description = description,
+                                categoryId = categoryId,
+                                occurredAt = occurredAt,
+                            )
+                            scope.launch {
+                                settings.saveRecordDraft(kind, toSave)
+                                confirmDiscard = false
+                                onDone()
+                            }
+                        },
+                    ) { Text("Guardar borrador") }
+                }
             },
             dismissButton = {
                 TextButton(onClick = { confirmDiscard = false }) { Text("Seguir editando") }
@@ -951,6 +1209,7 @@ private fun SelectorRow(
         color = TubolsilloColors.tileFill,
         modifier = modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clickable(onClick = onClick),
     ) {
         Row(
@@ -1049,6 +1308,7 @@ private fun CategoryOption(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = 48.dp)
                 .testTag(tag)
                 .clickable(onClick = onClick)
                 .padding(vertical = 12.dp),

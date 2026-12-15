@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -611,11 +612,13 @@ private fun AddLoanSheet(
                     selected = direction == LoanDirection.LENT,
                     onClick = { direction = LoanDirection.LENT; selectedTx = null },
                     label = { Text("Presté (me deben)") },
+                    modifier = Modifier.heightIn(min = 48.dp),
                 )
                 FilterChip(
                     selected = direction == LoanDirection.BORROWED,
                     onClick = { direction = LoanDirection.BORROWED; selectedTx = null },
                     label = { Text("Me prestaron (debo)") },
+                    modifier = Modifier.heightIn(min = 48.dp),
                 )
             }
             OutlinedTextField(
@@ -638,6 +641,7 @@ private fun AddLoanSheet(
                             selected = person == name,
                             onClick = { person = name },
                             label = { Text(name) },
+                            modifier = Modifier.heightIn(min = 48.dp),
                         )
                     }
                 }
@@ -651,6 +655,7 @@ private fun AddLoanSheet(
                         selected = currency == code,
                         onClick = { currency = code },
                         label = { Text(code) },
+                        modifier = Modifier.heightIn(min = 48.dp),
                     )
                 }
             }
@@ -892,6 +897,7 @@ private fun PaymentSheet(
                                 selected = currency == code,
                                 onClick = { currency = code },
                                 label = { Text(code) },
+                                modifier = Modifier.heightIn(min = 48.dp),
                             )
                         }
                 }

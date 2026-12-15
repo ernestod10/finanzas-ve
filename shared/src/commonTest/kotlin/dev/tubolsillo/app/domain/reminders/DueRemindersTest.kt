@@ -17,6 +17,10 @@ class DueRemindersTest {
     private fun day(year: Int, month: Int, day: Int): Long =
         LocalDate(year, month, day).atStartOfDayIn(TimeZone.UTC).toEpochMilliseconds()
 
+    private fun localDay(year: Int, month: Int, day: Int, hour: Int = 0): Long =
+        LocalDate(year, month, day).atStartOfDayIn(TimeZone.currentSystemDefault())
+            .toEpochMilliseconds() + hour * 3_600_000L
+
     private fun card(dueAt: Long?, minPayment: Long? = 370_543, balance: Long = -2_223_255) =
         AccountEntity(
             id = 1,
@@ -107,6 +111,56 @@ class DueRemindersTest {
     fun `sin fecha de vencimiento no hay aviso`() {
         val now = day(2026, 11, 14)
         assertTrue(DueReminders.compute(listOf(card(null)), emptyList(), now).isEmpty())
+    }
+
+    @Test
+    fun `avisa la cuota de ubii un dia antes`() {
+        val now = localDay(2026, 11, 14)
+        val ubii = AccountEntity(
+            id = 3,
+            institution = "UBII",
+            name = "Ubii",
+            currency = "USD",
+            kind = AccountKind.BNPL.key,
+            lastBalanceMinor = -1_000,
+        )
+        val due = localDay(2026, 11, 15)
+        val alerts = DueReminders.compute(
+            listOf(ubii),
+            listOf(
+                InstallmentEntity(
+                    id = 11,
+                    accountId = 3,
+                    dueAt = due,
+                    amountMinor = 1_000,
+                    currency = "USD",
+                    status = "PENDING",
+                )
+            ),
+            now,
+        )
+        val alert = alerts.single()
+        assertEquals(1, alert.daysLeft)
+        assertTrue(alert.title.contains("mañana"))
+        assertEquals("installment:11:" + due, alert.key)
+    }
+
+    @Test
+    fun `avisa la cuota el dia del vencimiento aunque ya haya pasado la hora y conserva la clave`() {
+        val due = localDay(2026, 11, 15, hour = 10)
+        val before = DueReminders.compute(
+            listOf(cashea),
+            listOf(installment(7, due)),
+            localDay(2026, 11, 14),
+        ).single()
+        val sameDay = DueReminders.compute(
+            listOf(cashea),
+            listOf(installment(7, due)),
+            localDay(2026, 11, 15, hour = 18),
+        ).single()
+        assertEquals(1, before.daysLeft)
+        assertEquals(0, sameDay.daysLeft)
+        assertEquals(before.key, sameDay.key)
     }
 
     @Test

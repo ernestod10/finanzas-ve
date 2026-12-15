@@ -4,7 +4,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -43,6 +46,7 @@ fun ConnectionsHealthScreen(
     val sources by viewModel.sources.collectAsState()
     val captures by viewModel.captures.collectAsState()
     val security by viewModel.security.collectAsState()
+    val retrying by viewModel.retrying.collectAsState()
     LaunchedEffect(Unit) { viewModel.refresh() }
 
     IOSScreen(title = "Estado de conexiones", onBack = onBack) {
@@ -83,7 +87,14 @@ fun ConnectionsHealthScreen(
             }
             else -> sourceList.forEach { source ->
                 item(key = "h-" + source.source) { GroupHeader(source.title) }
-                item(key = "c-" + source.source) { SourceCard(source) }
+                item(key = "c-" + source.source) {
+                    SourceCard(
+                        item = source,
+                        retrying = retrying == source.source,
+                        canRetry = viewModel.canRetry(source.source),
+                        onRetry = { viewModel.retry(source.source) },
+                    )
+                }
             }
         }
 
@@ -118,7 +129,12 @@ private fun LoadingGroup(text: String) {
 }
 
 @Composable
-private fun SourceCard(item: SourceHealthItem) {
+private fun SourceCard(
+    item: SourceHealthItem,
+    retrying: Boolean = false,
+    canRetry: Boolean = false,
+    onRetry: () -> Unit = {},
+) {
     val status = item.health.state()
     val color = statusColor(status)
     GroupedGroup {
@@ -146,6 +162,34 @@ private fun SourceCard(item: SourceHealthItem) {
                     text = error,
                     style = MaterialTheme.typography.bodyMedium,
                     color = TubolsilloColors.negative,
+                )
+            }
+        }
+        if (canRetry && status != SyncHealthState.OK) {
+            GroupSeparator()
+            GroupRow(
+                trailing = {
+                    if (retrying) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        TextButton(
+                            onClick = onRetry,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) { Text("Reintentar") }
+                    }
+                },
+            ) {
+                Text(
+                    text = if (status == SyncHealthState.NEVER_SYNCED) {
+                        "Todavía no se sincronizó. Puedes intentarlo ahora."
+                    } else {
+                        "La última sincronización falló. Puedes intentarlo de nuevo."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }

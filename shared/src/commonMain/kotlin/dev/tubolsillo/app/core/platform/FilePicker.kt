@@ -23,7 +23,10 @@ expect fun rememberCsvImportPicker(onResult: FileResult): () -> Unit
 expect fun rememberJsonImportPicker(onResult: FileResult): () -> Unit
 
 @Composable
-expect fun rememberJsonExportPicker(defaultName: String): (String) -> Unit
+expect fun rememberJsonExportPicker(
+    defaultName: String,
+    onResult: (ExportResult) -> Unit,
+): (String) -> Unit
 
 @Composable
 expect fun rememberCsvExportPicker(

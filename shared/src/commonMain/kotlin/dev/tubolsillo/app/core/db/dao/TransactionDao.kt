@@ -110,6 +110,21 @@ interface TransactionDao {
         to: Long,
     ): List<TransactionEntity>
 
+    /**
+     * Manuales recientes que pueden combinarse con un movimiento bancario.
+     * Excluye transferencias, cuotas, préstamos y aportes a metas.
+     */
+    @Query(
+        "SELECT * FROM transactions WHERE source = 'MANUAL' AND transferPairId IS NULL " +
+            "AND category != 'TRANSFER' AND occurredAt >= :from " +
+            "AND id NOT IN (SELECT txId FROM installments WHERE txId IS NOT NULL) " +
+            "AND id NOT IN (SELECT txId FROM personal_loan_payments WHERE txId IS NOT NULL) " +
+            "AND id NOT IN (SELECT txId FROM personal_loans WHERE txId IS NOT NULL) " +
+            "AND id NOT IN (SELECT txId FROM savings_contributions WHERE txId IS NOT NULL) " +
+            "ORDER BY occurredAt DESC LIMIT :limit"
+    )
+    suspend fun findManualMatchCandidates(from: Long, limit: Int): List<TransactionEntity>
+
     /** Filas sin equivalente USD (para el backfill al arrancar). */
     @Query("SELECT * FROM transactions WHERE usdEquivalentMinor IS NULL LIMIT :limit")
     suspend fun getMissingUsd(limit: Int): List<TransactionEntity>

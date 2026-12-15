@@ -59,16 +59,22 @@ import dev.tubolsillo.app.core.money.MinorText
 import dev.tubolsillo.app.core.money.MoneyFormatter
 import dev.tubolsillo.app.core.time.MonthBuckets
 import dev.tubolsillo.app.core.time.nowMillis
+import dev.tubolsillo.app.domain.model.CalendarDay
+import dev.tubolsillo.app.domain.model.CalendarEntry
+import dev.tubolsillo.app.domain.model.CalendarView
 import dev.tubolsillo.app.domain.model.CreditItem
 import dev.tubolsillo.app.domain.model.Institution
+import dev.tubolsillo.app.domain.model.InstallmentCalendar
 import dev.tubolsillo.app.domain.model.InstallmentLine
 import dev.tubolsillo.app.domain.model.InstallmentPaymentKind
 import dev.tubolsillo.app.domain.model.PurchaseGroup
+import dev.tubolsillo.app.domain.model.PurchasesBuilder
 import dev.tubolsillo.app.ui.account.TagTransactionDialog
 import dev.tubolsillo.app.ui.components.AmountField
 import dev.tubolsillo.app.ui.components.ConfirmDeleteDialog
 import dev.tubolsillo.app.ui.components.EmptyState
 import dev.tubolsillo.app.ui.components.GroupHeader
+import dev.tubolsillo.app.ui.components.GroupSeparator
 import dev.tubolsillo.app.ui.components.GroupedGroup
 import dev.tubolsillo.app.ui.components.IOSScreen
 import dev.tubolsillo.app.ui.components.LocalSnackbar
@@ -83,6 +89,9 @@ import dev.tubolsillo.app.ui.components.formatDate
 import dev.tubolsillo.app.ui.theme.TNUM
 import dev.tubolsillo.app.ui.theme.TubolsilloColors
 import kotlinx.coroutines.launch
+import kotlinx.datetime.DayOfWeek
+import kotlinx.datetime.LocalDate
+import kotlin.math.abs
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
 
@@ -113,10 +122,24 @@ fun PurchasesScreen(
     var deleting by remember { mutableStateOf<PurchaseGroup?>(null) }
     var editingTx by remember { mutableStateOf<TransactionWithTags?>(null) }
     var editingInstallment by remember { mutableStateOf<InstallmentLine?>(null) }
+    var detailLine by remember { mutableStateOf<InstallmentLine?>(null) }
     var savingInstallment by remember { mutableStateOf(false) }
     val expanded = remember { mutableStateMapOf<String, Boolean>() }
     val snackbar = LocalSnackbar.current
     val scope = rememberCoroutineScope()
+    val nextPending = remember(purchases) { PurchasesBuilder.nextPending(purchases) }
+    val calendar = remember(purchases) { InstallmentCalendar.build(purchases, nowMillis()) }
+
+    val markPaidFromUi: (InstallmentLine, () -> Unit) -> Unit = { line, afterSuccess ->
+        scope.launch {
+            if (viewModel.markPaid(line.id)) {
+                afterSuccess()
+                snackbar?.show("Cuota marcada como pagada", "Deshacer") {
+                    scope.launch { viewModel.undoInstallment(line.id) }
+                }
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { message -> snackbar?.show(message) }
@@ -156,92 +179,116 @@ fun PurchasesScreen(
         item(key = "resumen") {
             PurchasesSummary(
                 item = credit,
+                nextPending = nextPending,
+                onPayNext = { line ->
+                    paying = PayTarget(credit, line, suggested = line.suggestedPayment != null)
+                },
                 onNewPurchase = { showAdd = true },
             )
         }
         item(key = "tabs") {
             SegmentedTabs(
-                items = listOf("Compras", "Cuenta"),
+                items = listOf("Compras", "Calendario", "Cuenta"),
                 selectedIndex = tab,
                 onSelect = { tab = it },
                 modifier = Modifier.padding(horizontal = 8.dp),
             )
         }
 
-        if (tab == 0) {
-            if (purchases.isEmpty()) {
-                item(key = "vacio") {
-                    EmptyState(
-                        title = "Sin compras a cuotas",
-                        text = "Agrega una compra con su total y sus cuotas para seguir lo que falta pagar.",
-                    )
-                }
-            } else {
-                item(key = "compras-h") { GroupHeader("Compras") }
-                items(
-                    items = purchases,
-                    key = { group -> group.purchaseTxId?.toString() ?: "sin-compra" },
-                ) { group ->
-                    val key = group.purchaseTxId?.toString() ?: "sin-compra"
-                    val isExpanded = expanded[key] == true
-                    PurchaseCard(
-                        group = group,
-                        expanded = isExpanded,
-                        onToggle = { expanded[key] = !isExpanded },
-                        onMarkPaid = { line ->
-                            scope.launch {
-                                if (viewModel.markPaid(line.id)) {
-                                    snackbar?.show("Cuota marcada como pagada", "Deshacer") {
-                                        scope.launch { viewModel.undoInstallment(line.id) }
-                                    }
-                                }
-                            }
-                        },
-                        onUndo = { line ->
-                            scope.launch { viewModel.undoInstallment(line.id) }
-                        },
-                        onPay = { line ->
-                            paying = PayTarget(credit, line, suggested = line.suggestedPayment != null)
-                        },
-                        onEditInstallment = { line -> editingInstallment = line },
-                        onDelete = { deleting = group },
-                    )
+        when (tab) {
+            0 -> {
+                if (purchases.isEmpty()) {
+                    item(key = "vacio") {
+                        EmptyState(
+                            title = "Sin compras a cuotas",
+                            text = "Agrega una compra con su total y sus cuotas para seguir lo que falta pagar.",
+                        )
+                    }
+                } else {
+                    item(key = "compras-h") { GroupHeader("Compras") }
+                    items(
+                        items = purchases,
+                        key = { group -> group.purchaseTxId?.toString() ?: "sin-compra" },
+                    ) { group ->
+                        val key = group.purchaseTxId?.toString() ?: "sin-compra"
+                        val isExpanded = expanded[key] == true
+                        PurchaseCard(
+                            group = group,
+                            expanded = isExpanded,
+                            onToggle = { expanded[key] = !isExpanded },
+                            onOpenDetail = { line -> detailLine = line },
+                            onUndo = { line ->
+                                scope.launch { viewModel.undoInstallment(line.id) }
+                            },
+                            onPay = { line ->
+                                paying = PayTarget(credit, line, suggested = line.suggestedPayment != null)
+                            },
+                            onEditInstallment = { line -> editingInstallment = line },
+                            onDelete = { deleting = group },
+                        )
+                    }
                 }
             }
-        } else {
-            item(key = "cuenta-resumen") { AccountSummary(credit) }
-            item(key = "movimientos-h") { GroupHeader("Movimientos") }
-            val recent = transactions.take(200)
-            if (recent.isEmpty()) {
-                item(key = "sin-movimientos") {
-                    Text(
-                        text = "Sin movimientos todavía.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    )
-                }
-            } else {
-                item(key = "movimientos") {
-                    GroupedGroup {
-                        recent.forEachIndexed { index, tx ->
-                            TxRow(
-                                tx = tx,
-                                accountName = null,
-                                onClick = { editingTx = tx },
-                                categoryName = tx.transaction.categoryId?.let { catById[it]?.name },
-                                categoryColorHex = tx.transaction.categoryId?.let { catById[it]?.colorHex },
-                                showSeparator = index < recent.lastIndex,
-                            )
+            1 -> {
+                if (calendar.isEmpty) {
+                    item(key = "calendario-vacio") {
+                        EmptyState(
+                            title = "No hay cuotas pendientes",
+                            text = "Cuando tengas cuotas por pagar aparecerán aquí ordenadas por fecha.",
+                        )
+                    }
+                } else {
+                    item(key = "calendario-resumen") { CalendarSummary(calendar) }
+                    calendar.days.forEach { day ->
+                        item(key = "calendario-dia-" + day.date) {
+                            CalendarDayHeader(day, calendar.today)
+                        }
+                        item(key = "calendario-grupo-" + day.date) {
+                            GroupedGroup {
+                                day.entries.forEachIndexed { index, entry ->
+                                    CalendarLineRow(entry)
+                                    if (index < day.entries.lastIndex) GroupSeparator()
+                                }
+                            }
                         }
                     }
                 }
             }
-            item(key = "editar-cuenta") {
-                TextButton(
-                    onClick = { onOpenAccount(credit.accountId) },
-                    modifier = Modifier.padding(horizontal = 8.dp),
-                ) { Text("Editar cuenta") }
+            else -> {
+                item(key = "cuenta-resumen") { AccountSummary(credit) }
+                item(key = "movimientos-h") { GroupHeader("Movimientos") }
+                val recent = transactions.take(200)
+                if (recent.isEmpty()) {
+                    item(key = "sin-movimientos") {
+                        Text(
+                            text = "Sin movimientos todavía.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                    }
+                } else {
+                    item(key = "movimientos") {
+                        GroupedGroup {
+                            recent.forEachIndexed { index, tx ->
+                                TxRow(
+                                    tx = tx,
+                                    accountName = null,
+                                    onClick = { editingTx = tx },
+                                    categoryName = tx.transaction.categoryId?.let { catById[it]?.name },
+                                    categoryColorHex = tx.transaction.categoryId?.let { catById[it]?.colorHex },
+                                    showSeparator = index < recent.lastIndex,
+                                )
+                            }
+                        }
+                    }
+                }
+                item(key = "editar-cuenta") {
+                    TextButton(
+                        onClick = { onOpenAccount(credit.accountId) },
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                    ) { Text("Editar cuenta") }
+                }
             }
         }
     }
@@ -310,24 +357,44 @@ fun PurchasesScreen(
                 }
             },
             onMark = {
-                scope.launch {
-                    if (viewModel.markPaid(target.line.id)) {
-                        paying = null
-                        snackbar?.show("Cuota pagada", "Deshacer") {
-                            scope.launch { viewModel.undoInstallment(target.line.id) }
-                        }
-                    }
-                }
+                markPaidFromUi(target.line) { paying = null }
             },
         )
+    }
+
+    detailLine?.let { line ->
+        val creditItem = credit
+        if (creditItem != null) {
+            InstallmentDetailSheet(
+                line = line,
+                onDismiss = { detailLine = null },
+                onPay = {
+                    detailLine = null
+                    paying = PayTarget(
+                        creditItem,
+                        line,
+                        suggested = line.suggestedPayment != null,
+                    )
+                },
+                onMarkPaid = {
+                    markPaidFromUi(line) { detailLine = null }
+                },
+                onEdit = {
+                    detailLine = null
+                    editingInstallment = line
+                },
+            )
+        }
     }
 
     deleting?.let { group ->
         val purchaseId = group.purchaseTxId
         if (purchaseId != null) {
+            val merchant = group.merchant.trim().ifBlank { "esta compra" }
+            val totalText = MoneyFormatter.formatMinor(group.totalMinor, group.currency)
             ConfirmDeleteDialog(
-                title = "Eliminar compra",
-                message = "Se eliminan la compra, sus cuotas y los pagos registrados o " +
+                title = "¿Eliminar compra de «$merchant»?",
+                message = "Se eliminará la compra por $totalText, sus cuotas y los pagos registrados o " +
                     "vinculados. Los pagos avisados por el banco se conservan. " +
                     "Puedes deshacerlo desde el aviso.",
                 confirmLabel = "Eliminar",
@@ -442,6 +509,8 @@ fun PurchasesScreen(
 @Composable
 private fun PurchasesSummary(
     item: CreditItem,
+    nextPending: InstallmentLine?,
+    onPayNext: (InstallmentLine) -> Unit,
     onNewPurchase: () -> Unit,
 ) {
     val total = item.paidInstallments + item.pendingInstallments
@@ -469,15 +538,38 @@ private fun PurchasesSummary(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        item.dueAt?.let { dueAt ->
+        if (nextPending != null) {
             Text(
-                text = "Próxima cuota: " + formatDate(dueAt) +
-                    (item.nextInstallmentMinor?.let {
-                        " · " + MoneyFormatter.formatMinor(it, item.currency)
-                    } ?: ""),
-                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = TNUM),
-                color = if (item.isOverdue) MaterialTheme.colorScheme.error
+                text = "Próximo pago: " +
+                    MoneyFormatter.formatMinor(nextPending.amountMinor, nextPending.currency) +
+                    " · " + formatDate(nextPending.dueAt),
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = TNUM,
+                ),
+                color = if (nextPending.isOverdue) MaterialTheme.colorScheme.error
                 else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+            nextPending.overdueDays?.let { days ->
+                Text(
+                    text = "Vencida hace " + overdueLabel(days),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            SecondaryButton(
+                onClick = { onPayNext(nextPending) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
+            ) { Text("Pagar próxima cuota") }
+        } else {
+            Text(
+                text = "Sin cuotas pendientes",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 8.dp),
             )
         }
         Spacer(Modifier.height(10.dp))
@@ -536,7 +628,7 @@ private fun PurchaseCard(
     group: PurchaseGroup,
     expanded: Boolean,
     onToggle: () -> Unit,
-    onMarkPaid: (InstallmentLine) -> Unit,
+    onOpenDetail: (InstallmentLine) -> Unit,
     onUndo: (InstallmentLine) -> Unit,
     onPay: (InstallmentLine) -> Unit,
     onEditInstallment: (InstallmentLine) -> Unit,
@@ -554,7 +646,8 @@ private fun PurchaseCard(
                 Text(
                     text = group.merchant,
                     style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
+                    maxLines = 2,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 )
                 group.purchaseAt?.let { purchaseAt ->
                     Text(
@@ -603,7 +696,7 @@ private fun PurchaseCard(
                     pending.forEach { line ->
                         PendingLineRow(
                             line = line,
-                            onMarkPaid = { onMarkPaid(line) },
+                            onOpenDetail = { onOpenDetail(line) },
                             onEdit = { onEditInstallment(line) },
                         )
                     }
@@ -688,13 +781,13 @@ private fun PurchaseStatusChip(group: PurchaseGroup) {
 @Composable
 private fun PendingLineRow(
     line: InstallmentLine,
-    onMarkPaid: () -> Unit,
+    onOpenDetail: () -> Unit,
     onEdit: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onMarkPaid)
+            .clickable(onClick = onOpenDetail)
             .heightIn(min = 48.dp)
             .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -719,11 +812,6 @@ private fun PendingLineRow(
             contentPadding = PaddingValues(horizontal = 8.dp),
             modifier = Modifier.heightIn(min = 48.dp),
         ) { Text("Editar") }
-        TextButton(
-            onClick = onMarkPaid,
-            contentPadding = PaddingValues(horizontal = 8.dp),
-            modifier = Modifier.heightIn(min = 48.dp),
-        ) { Text("Marcar") }
     }
 }
 
@@ -756,7 +844,7 @@ private fun PaidLineRow(
             Text(
                 text = formatDate(line.paymentAt ?: line.dueAt),
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         if (!line.isCaptured) {
@@ -773,6 +861,190 @@ private fun PaidLineRow(
                 ) { Text("Deshacer") }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun InstallmentDetailSheet(
+    line: InstallmentLine,
+    onDismiss: () -> Unit,
+    onPay: () -> Unit,
+    onMarkPaid: () -> Unit,
+    onEdit: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 20.dp),
+        ) {
+            Text("Detalle de cuota", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = line.description,
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 2,
+            )
+            line.purchaseAt?.let { purchaseAt ->
+                Text(
+                    text = "Compra del " + formatDate(purchaseAt),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                text = "Cuota " + line.numberInGroup + " de " + line.groupSize + " · " +
+                    MoneyFormatter.formatMinor(line.amountMinor, line.currency),
+                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = TNUM),
+            )
+            Text(
+                text = if (line.isOverdue) {
+                    "Vencida hace " + overdueLabel(line.overdueDays!!)
+                } else {
+                    "Vence " + formatDate(line.dueAt)
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (line.isOverdue) MaterialTheme.colorScheme.error
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            line.suggestedPayment?.let { suggested ->
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = "Posible pago sugerido",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = MoneyFormatter.formatMinor(
+                        abs(suggested.amountMinor),
+                        suggested.currency,
+                    ) + " · " + suggested.accountName + " · " + formatDate(suggested.occurredAt),
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = TNUM),
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+            PrimaryButton(
+                onClick = onPay,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Pagar desde una cuenta") }
+            SecondaryButton(
+                onClick = onMarkPaid,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
+            ) { Text("Marcar como pagada") }
+            TextButton(
+                onClick = onEdit,
+                modifier = Modifier
+                    .padding(top = 4.dp)
+                    .heightIn(min = 48.dp),
+            ) { Text("Editar monto/fecha") }
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) { Text("Cerrar") }
+        }
+    }
+}
+
+@Composable
+private fun CalendarSummary(view: CalendarView) {
+    TubolsilloCard(modifier = Modifier.padding(horizontal = 16.dp)) {
+        Text(
+            text = "Esta semana: " + formatTotals(view.thisWeek) +
+                " · Próxima semana: " + formatTotals(view.nextWeek),
+            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = TNUM),
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = "Próximas 4 semanas",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        view.upcomingWeeks.forEach { week ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = dayMonthLabel(week.weekStart) + " – " + dayMonthLabel(week.weekEnd),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = formatTotals(week.totals),
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = TNUM,
+                    ),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CalendarDayHeader(day: CalendarDay, today: LocalDate) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = calendarDayTitle(day.date, day.dayStartMs, today),
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = formatTotals(day.totals),
+            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TNUM),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun CalendarLineRow(entry: CalendarEntry) {
+    val line = entry.line
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = entry.merchant,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+            )
+            Text(
+                text = "Cuota " + line.numberInGroup + " de " + line.groupSize +
+                    (entry.overdueDays?.let { " · Vencida hace " + overdueLabel(it) } ?: ""),
+                style = MaterialTheme.typography.bodySmall,
+                color = if (entry.isOverdue) MaterialTheme.colorScheme.error
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Text(
+            text = MoneyFormatter.formatMinor(line.amountMinor, line.currency),
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontWeight = FontWeight.SemiBold,
+                fontFeatureSettings = TNUM,
+            ),
+            color = if (entry.isOverdue) MaterialTheme.colorScheme.error
+            else MaterialTheme.colorScheme.onSurface,
+        )
     }
 }
 
@@ -917,11 +1189,13 @@ private fun AddPurchaseSheet(
                     selected = currency == "USD",
                     onClick = { currency = "USD" },
                     label = { Text("USD") },
+                    modifier = Modifier.heightIn(min = 48.dp),
                 )
                 FilterChip(
                     selected = currency == "VES",
                     onClick = { currency = "VES" },
                     label = { Text("Bs.") },
+                    modifier = Modifier.heightIn(min = 48.dp),
                 )
             }
             AmountField(
@@ -951,6 +1225,7 @@ private fun AddPurchaseSheet(
                         selected = installments == option,
                         onClick = { installments = option },
                         label = { Text(option.toString()) },
+                        modifier = Modifier.heightIn(min = 48.dp),
                     )
                 }
             }
@@ -1174,3 +1449,39 @@ private fun paidMethodLabel(line: InstallmentLine): String =
     }
 
 private fun currencyLabel(code: String): String = if (code == "VES") "Bs." else "USD"
+
+private fun formatTotals(totals: Map<String, Long>): String =
+    if (totals.isEmpty()) {
+        "Sin cuotas"
+    } else {
+        totals.entries.joinToString(" · ") {
+            MoneyFormatter.formatMinor(it.value, it.key)
+        }
+    }
+
+private fun calendarDayTitle(date: LocalDate, dayStartMs: Long, today: LocalDate): String {
+    val diff = date.toEpochDays() - today.toEpochDays()
+    return when (diff) {
+        0L -> "Hoy"
+        1L -> "Mañana"
+        -1L -> "Ayer"
+        else -> {
+            val label = if (date.year == today.year) {
+                dayMonthLabel(date)
+            } else {
+                formatDate(dayStartMs)
+            }
+            weekdayShort(date.dayOfWeek) + " " + label
+        }
+    }
+}
+
+private fun weekdayShort(day: DayOfWeek): String = when (day) {
+    DayOfWeek.MONDAY -> "lun"
+    DayOfWeek.TUESDAY -> "mar"
+    DayOfWeek.WEDNESDAY -> "mié"
+    DayOfWeek.THURSDAY -> "jue"
+    DayOfWeek.FRIDAY -> "vie"
+    DayOfWeek.SATURDAY -> "sáb"
+    DayOfWeek.SUNDAY -> "dom"
+}

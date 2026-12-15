@@ -20,4 +20,10 @@ interface BackgroundScheduler {
 
     /** Cancela el respaldo automático al desactivarlo. */
     fun cancelAutoBackup() {}
+
+    /** Aporte mensual automático de metas de ahorro (revisión diaria). */
+    fun scheduleSavingsAutoContribution() {}
+
+    /** Cancela el aporte mensual automático cuando ya no queda ninguno activo. */
+    fun cancelSavingsAutoContribution() {}
 }

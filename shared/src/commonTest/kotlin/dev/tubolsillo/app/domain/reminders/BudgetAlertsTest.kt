@@ -109,4 +109,32 @@ class BudgetAlertsTest {
             alert.message,
         )
     }
+
+    @Test
+    fun `silenciar una categoria omite sus avisos solo por ese mes`() {
+        val rows = listOf(row(spent = 1234.0, limit = 1500.0))
+        val muted = setOf(BudgetAlerts.muteKey("2026-12", "Comida"))
+        assertEquals("2026-12:mute:Comida", muted.first())
+        assertTrue(
+            BudgetAlerts.decide("2026-12", rows, mapOf("Comida" to 7L), emptySet(), muted).isEmpty(),
+        )
+        val nextMonth = BudgetAlerts.decide(
+            "2027-01", rows, mapOf("Comida" to 7L), emptySet(), muted,
+        )
+        assertEquals(1, nextMonth.size)
+        assertEquals("2027-01:7:WARN", nextMonth.first().key)
+    }
+
+    @Test
+    fun `una categoria silenciada no entra en las claves actuales`() {
+        val rows = listOf(row(spent = 1600.0, limit = 1500.0))
+        val muted = setOf(BudgetAlerts.muteKey("2026-12", "Comida"))
+        assertTrue(
+            BudgetAlerts.currentKeys("2026-12", rows, mapOf("Comida" to 7L), muted).isEmpty(),
+        )
+        assertEquals(
+            setOf("2026-12:7:OVER"),
+            BudgetAlerts.currentKeys("2026-12", rows, mapOf("Comida" to 7L)),
+        )
+    }
 }

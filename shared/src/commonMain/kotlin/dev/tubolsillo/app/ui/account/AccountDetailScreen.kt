@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -605,12 +606,14 @@ fun TagTransactionDialog(
                             selected = isExpense,
                             onClick = { isExpense = true },
                             label = { Text("Gasto") },
+                            modifier = Modifier.heightIn(min = 48.dp),
                             enabled = amountEditBlockedReason == null,
                         )
                         FilterChip(
                             selected = !isExpense,
                             onClick = { isExpense = false },
                             label = { Text("Ingreso") },
+                            modifier = Modifier.heightIn(min = 48.dp),
                             enabled = amountEditBlockedReason == null,
                         )
                     }
@@ -680,6 +683,7 @@ fun TagTransactionDialog(
                             selected = tx.transaction.categoryId == null,
                             onClick = { onCategory(null) },
                             label = { Text("Sin categoría") },
+                            modifier = Modifier.heightIn(min = 48.dp),
                         )
                     }
                     items(categories.size) { i ->
@@ -688,6 +692,7 @@ fun TagTransactionDialog(
                             selected = tx.transaction.categoryId == cat.id,
                             onClick = { onCategory(cat.id) },
                             label = { Text(cat.name, maxLines = 1) },
+                            modifier = Modifier.heightIn(min = 48.dp),
                             leadingIcon = {
                                 if (cat.colorHex != null) {
                                     Box(
@@ -730,6 +735,7 @@ fun TagTransactionDialog(
                                 selected = alreadyTagged.contains(tag.name),
                                 onClick = { onTag(tag.name, false) },
                                 label = { Text(tag.name, maxLines = 1) },
+                                modifier = Modifier.heightIn(min = 48.dp),
                             )
                         }
                     }
@@ -766,11 +772,20 @@ fun TagTransactionDialog(
                     }
                 }
                 if (confirmDelete) {
+                    val deleteDescription = tx.transaction.description.trim().ifBlank { "este movimiento" }
+                    val deleteAmount = (if (tx.transaction.amountMinor < 0) "−" else "+") +
+                        MoneyFormatter.formatMinor(
+                            kotlin.math.abs(tx.transaction.amountMinor),
+                            tx.transaction.currency,
+                        )
+                    val baseMessage = "Se eliminará «" + deleteDescription + "» por " +
+                        deleteAmount + " y dejará de contar en los totales."
+                    val message = deleteMessage?.takeIf { it.isNotBlank() }
+                        ?.let { baseMessage + " " + it }
+                        ?: baseMessage
                     dev.tubolsillo.app.ui.components.ConfirmDeleteDialog(
                         title = "¿Eliminar movimiento?",
-                        message = deleteMessage ?: ("Se borrará \"" +
-                            tx.transaction.description.take(40) +
-                            "\" y su monto dejará de contar en los totales."),
+                        message = message,
                         onConfirm = { onDelete?.invoke() },
                         onDismiss = { confirmDelete = false },
                     )

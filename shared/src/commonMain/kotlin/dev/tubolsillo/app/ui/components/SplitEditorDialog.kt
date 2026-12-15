@@ -123,7 +123,7 @@ fun SplitEditorDialog(
                                 rows = rows.toMutableList().also { it.removeAt(index) }
                             },
                             enabled = rows.size > 2,
-                            modifier = Modifier.size(32.dp),
+                            modifier = Modifier.size(48.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Close,

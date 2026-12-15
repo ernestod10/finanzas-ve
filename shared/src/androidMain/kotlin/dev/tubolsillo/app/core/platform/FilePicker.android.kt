@@ -42,21 +42,29 @@ actual fun rememberJsonImportPicker(onResult: FileResult): () -> Unit {
 }
 
 @Composable
-actual fun rememberJsonExportPicker(defaultName: String): (String) -> Unit {
+actual fun rememberJsonExportPicker(
+    defaultName: String,
+    onResult: (ExportResult) -> Unit,
+): (String) -> Unit {
     val context = LocalContext.current
     val launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri: Uri? ->
-        exportPendingJson?.let { json ->
-            uri?.let {
-                runCatching {
-                    context.contentResolver.openOutputStream(it)?.use { stream ->
-                        stream.write(json.toByteArray(Charsets.UTF_8))
-                    }
-                }
-            }
-            exportPendingJson = null
+        val json = exportPendingJson
+        exportPendingJson = null
+        if (json == null || uri == null) {
+            onResult(ExportResult.Cancelled)
+            return@rememberLauncherForActivityResult
         }
+        val error = runCatching {
+            val stream = context.contentResolver.openOutputStream(uri)
+                ?: throw IllegalStateException("No se pudo abrir el archivo.")
+            stream.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+        }.exceptionOrNull()
+        onResult(
+            if (error == null) ExportResult.Success
+            else ExportResult.Error(error.message ?: "No se pudo guardar el archivo."),
+        )
     }
     return { json: String ->
         exportPendingJson = json
