@@ -23,8 +23,14 @@ data class SafeToSpend(
     val daysLeft: Int,
     /** Saldo líquido total en USD. */
     val liquidUsd: Double,
-    /** Comprometido: plan pendiente + próximos pagos de tarjeta. */
+    /** Comprometido: plan pendiente + próximos pagos de tarjeta + cuotas. */
     val committedUsd: Double,
+    /** Parte comprometida por el plan del mes (gastos pendientes). */
+    val planPendingUsd: Double = 0.0,
+    /** Parte comprometida por cuotas pendientes del mes. */
+    val installmentDueUsd: Double = 0.0,
+    /** Parte comprometida por pagos mínimos de tarjetas. */
+    val cardDueUsd: Double = 0.0,
 )
 
 object SafeToSpendCalculator {
@@ -82,6 +88,9 @@ object SafeToSpendCalculator {
             daysLeft = daysLeft,
             liquidUsd = liquidUsd,
             committedUsd = committed,
+            planPendingUsd = planPending,
+            installmentDueUsd = installmentDue,
+            cardDueUsd = cardDue,
         )
     }
 

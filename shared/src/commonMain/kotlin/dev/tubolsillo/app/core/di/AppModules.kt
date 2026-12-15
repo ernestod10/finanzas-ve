@@ -57,6 +57,7 @@ import dev.tubolsillo.app.domain.usecase.RateProvider
 import dev.tubolsillo.app.domain.usecase.UsdEquivalence
 import dev.tubolsillo.app.domain.usecase.UsdBackfill
 import dev.tubolsillo.app.domain.usecase.RuleEngine
+import dev.tubolsillo.app.domain.usecase.SavingsAutoContributionRunner
 import dev.tubolsillo.app.domain.usecase.TotalsCalculator
 import dev.tubolsillo.app.domain.usecase.TransferMatcher
 import dev.tubolsillo.app.ui.account.AccountViewModel
@@ -145,6 +146,7 @@ val domainModule = module {
     singleOf(::BalanceTrendBuilder)
     singleOf(::StatsRepository)
     singleOf(::SavingsRepository)
+    singleOf(::SavingsAutoContributionRunner)
     singleOf(::PersonalLoanRepository)
     singleOf(::CreatePersonalLoan)
     singleOf(::RecordLoanPayment)

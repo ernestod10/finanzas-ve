@@ -15,6 +15,9 @@ import dev.tubolsillo.app.data.source.portal.PortalImporter
 import dev.tubolsillo.app.data.source.portal.PortalRecipes
 import dev.tubolsillo.app.data.source.portal.PortalRowMapper
 import dev.tubolsillo.app.domain.model.Institution
+import dev.tubolsillo.app.domain.repo.SourceHealth
+import dev.tubolsillo.app.domain.repo.SyncHealthRepository
+import dev.tubolsillo.app.domain.repo.SyncHealthSources
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -45,6 +48,7 @@ class PortalViewModel(
     private val secretStore: SecretStore,
     private val gateway: PortalGateway,
     private val importer: PortalImporter,
+    private val syncHealth: SyncHealthRepository,
 ) : ViewModel() {
 
     private val supported: List<Institution> =
@@ -61,8 +65,14 @@ class PortalViewModel(
     private val _message = MutableStateFlow<PortalMessage?>(null)
     val message: StateFlow<PortalMessage?> = _message.asStateFlow()
 
+    private val _health = MutableStateFlow<Map<String, SourceHealth>>(emptyMap())
+    val health: StateFlow<Map<String, SourceHealth>> = _health.asStateFlow()
+
     init {
         reload()
+        viewModelScope.launch {
+            syncHealth.observe().collect { _health.value = it }
+        }
     }
 
     /** Relee el estado guardado fuera del hilo principal para no frenar la transición. */
@@ -97,8 +107,10 @@ class PortalViewModel(
     fun link(institution: Institution) {
         if (_busyKey.value != null) return
         viewModelScope.launch {
+            val source = SyncHealthSources.portal(institution.key)
             _busyKey.value = institution.key
             _message.value = null
+            syncHealth.recordAttempt(source)
             when (val result = gateway.link(institution.key)) {
                 is PortalLinkResult.Linked -> {
                     val now = nowMillis()
@@ -115,15 +127,22 @@ class PortalViewModel(
                             lastSyncAtMs = if (imported != null) now else null,
                         ),
                     )
+                    if (imported != null) syncHealth.recordSuccess(source)
                     _message.value = if (imported != null && (imported.inserted > 0 || imported.balanceUpdated)) {
                         PortalMessage.Imported(institution, imported)
                     } else {
                         PortalMessage.Info(institution.displayName + " vinculado.")
                     }
                 }
-                is PortalLinkResult.Failed ->
-                    _message.value = PortalMessage.Error(result.reason)
-                PortalLinkResult.Cancelled -> Unit
+                is PortalLinkResult.Failed -> {
+                    _message.value = PortalMessage.Error(
+                        "No se pudo vincular " + institution.displayName + ": " + result.reason +
+                            " Reintenta o elige otro banco.",
+                    )
+                    syncHealth.recordFailure(source, result.reason)
+                }
+                PortalLinkResult.Cancelled ->
+                    syncHealth.recordFailure(source, "La vinculación se canceló antes de terminar.")
             }
             _busyKey.value = null
             reload()
@@ -139,12 +158,16 @@ class PortalViewModel(
         }
         val recipe = PortalRecipes.forInstitution(institution)
         if (recipe == null) {
-            _message.value = PortalMessage.Error("Sin receta de extracción para este banco.")
+            _message.value = PortalMessage.Error(
+                "Este banco no tiene lectura automática. Importa el estado de cuenta en CSV.",
+            )
             return
         }
         viewModelScope.launch {
+            val source = SyncHealthSources.portal(institution.key)
             _busyKey.value = institution.key
             _message.value = null
+            syncHealth.recordAttempt(source)
             when (val result = gateway.fetch(institution.key, link.movementsUrl)) {
                 is PortalFetchResult.Success -> {
                     val mapped = PortalRowMapper.map(result.payload, recipe, nowMillis())
@@ -153,17 +176,29 @@ class PortalViewModel(
                         institution.key,
                         link.copy(lastSyncAtMs = nowMillis()),
                     )
+                    syncHealth.recordSuccess(source)
                     _message.value = PortalMessage.Imported(institution, imported)
                 }
                 PortalFetchResult.NeedsRelink -> {
                     _message.value = PortalMessage.Error(
-                        "La sesión de " + institution.displayName + " expiró. Vincula de nuevo."
+                        "La sesión de " + institution.displayName +
+                            " expiró. Toca Re-vincular para iniciar sesión de nuevo.",
+                    )
+                    syncHealth.recordFailure(
+                        source,
+                        "La sesión del portal expiró. Vuelve a vincular el banco.",
                     )
                     markExpired(institution)
                 }
-                is PortalFetchResult.Failed ->
-                    _message.value = PortalMessage.Error(result.reason)
-                PortalFetchResult.Cancelled -> Unit
+                is PortalFetchResult.Failed -> {
+                    _message.value = PortalMessage.Error(
+                        "No se pudo consultar " + institution.displayName + ": " + result.reason +
+                            " Toca Reintentar.",
+                    )
+                    syncHealth.recordFailure(source, result.reason)
+                }
+                PortalFetchResult.Cancelled ->
+                    syncHealth.recordFailure(source, "La consulta se canceló antes de terminar.")
             }
             _busyKey.value = null
             reload()

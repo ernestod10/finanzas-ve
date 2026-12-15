@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -74,14 +76,17 @@ import dev.tubolsillo.app.core.platform.rememberJsonImportPicker
 import dev.tubolsillo.app.core.platform.rememberPermissionActions
 import dev.tubolsillo.app.domain.repo.SettingsRepository
 import dev.tubolsillo.app.domain.repo.SyncHealthRepository
+import dev.tubolsillo.app.domain.repo.SyncHealthSources
 import dev.tubolsillo.app.domain.repo.UpdateState
+import dev.tubolsillo.app.ui.components.ConfirmDeleteDialog
 import dev.tubolsillo.app.ui.components.DisclosureChevron
 import dev.tubolsillo.app.ui.components.GroupFooter
 import dev.tubolsillo.app.ui.components.GroupHeader
 import dev.tubolsillo.app.ui.components.GroupedGroup
 import dev.tubolsillo.app.ui.components.IOSScreen
 import dev.tubolsillo.app.ui.components.LocalSnackbar
-import dev.tubolsillo.app.ui.components.relativeTime
+import dev.tubolsillo.app.ui.components.formatDate
+import dev.tubolsillo.app.ui.components.formatTime
 import dev.tubolsillo.app.ui.theme.AppAccent
 import dev.tubolsillo.app.ui.theme.TubolsilloColors
 import dev.tubolsillo.app.ui.widget.WidgetUi
@@ -110,23 +115,27 @@ fun SettingsScreen(
     onLoansClick: () -> Unit = {},
     onSubscriptionsClick: () -> Unit = {},
     onArchivedAccountsClick: () -> Unit = {},
+    focusBackup: Boolean = false,
+    onBackupFocused: () -> Unit = {},
     exportViewModel: ExportViewModel = koinViewModel(),
     updateViewModel: UpdateViewModel = koinViewModel(),
 ) {
     val permissions = rememberPermissionActions()
     val exportStatus by exportViewModel.status.collectAsState()
     // Dos pickers porque el nombre del archivo cambia si va cifrado.
-    val exportPlain = rememberJsonExportPicker("tubolsillo-backup.json")
-    val exportEncrypted = rememberJsonExportPicker("tubolsillo-backup.tub")
+    val exportPlain = rememberJsonExportPicker("tubolsillo-backup.json") {
+        exportViewModel.onExportPickerResult(it)
+    }
+    val exportEncrypted = rememberJsonExportPicker("tubolsillo-backup.tub") {
+        exportViewModel.onExportPickerResult(it)
+    }
     var showExportPassword by remember { mutableStateOf(false) }
+    // Archivo elegido, a la espera de confirmar que se reemplazan los datos.
+    var pendingImport by remember { mutableStateOf<Pair<String, String?>?>(null) }
     // Contenido cifrado pendiente de contraseña para restaurar.
     var lockedImport by remember { mutableStateOf<Pair<String, String?>?>(null) }
     val importPicker = rememberJsonImportPicker { content, name ->
-        if (content != null && dev.tubolsillo.app.core.crypto.isEncryptedBackup(content)) {
-            lockedImport = content to name
-        } else {
-            exportViewModel.importBackup(content, name)
-        }
+        if (content != null) pendingImport = content to name
     }
     val settings: SettingsRepository = koinInject()
     val syncHealth: SyncHealthRepository = koinInject()
@@ -139,7 +148,25 @@ fun SettingsScreen(
     val autoBackupEnabled by settings.autoBackupEnabled.collectAsState()
     val autoBackupFrequency by settings.autoBackupFrequency.collectAsState()
     val lastAutoBackupAt by settings.lastAutoBackupAt.collectAsState()
+    val autoBackupTreeUri by settings.autoBackupTreeUri.collectAsState()
+    val backupHealth = healthBySource[SyncHealthSources.BACKUP]
+    val backupStatus = autoBackupStatusText(
+        enabled = autoBackupEnabled,
+        lastAutoBackupAt = lastAutoBackupAt,
+        frequency = autoBackupFrequency,
+        nowMs = dev.tubolsillo.app.core.time.nowMillis(),
+    )
+    val backupHealthText = backupHealthLine(backupHealth, dev.tubolsillo.app.core.time.nowMillis())
     val autoBackupRunning by exportViewModel.autoBackupRunning.collectAsState()
+    val listState = rememberLazyListState()
+    LaunchedEffect(focusBackup) {
+        if (focusBackup) {
+            // __status_spacer y __large_title van antes de los grupos; respaldo-h
+            // es el décimo ítem fijo y se corre uno si hay estado de exportación.
+            listState.scrollToItem(if (exportStatus != null) 11 else 10)
+            onBackupFocused()
+        }
+    }
     var showAutoBackupPassword by remember { mutableStateOf(false) }
     var autoBackupFolderIntent by remember { mutableStateOf(AutoBackupFolderIntent.Enable) }
     val folderPicker = rememberFolderPicker { uri ->
@@ -208,7 +235,7 @@ fun SettingsScreen(
         }
     }
 
-    IOSScreen(title = "Menú") {
+    IOSScreen(title = "Menú", listState = listState) {
         item(key = "dinero-h") { GroupHeader("Tu dinero") }
         item(key = "dinero") {
             GroupedGroup {
@@ -451,6 +478,7 @@ fun SettingsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -459,18 +487,48 @@ fun SettingsScreen(
                         Text("Respaldo automático", style = MaterialTheme.typography.bodyLarge)
                         Text(
                             text = if (autoBackupEnabled) {
-                                val last = lastAutoBackupAt
-                                if (last == null) {
-                                    "Todavía no se hizo ninguno · " + frequencyLabel(autoBackupFrequency)
-                                } else {
-                                    "Último: ${relativeTime(last)} · " + frequencyLabel(autoBackupFrequency)
-                                }
+                                backupStatus.message + " · " + frequencyLabel(autoBackupFrequency)
                             } else {
-                                "Copia cifrada a una carpeta que elijas"
+                                backupStatus.message
                             },
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (backupStatus.warning) MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        if (autoBackupEnabled) {
+                            lastAutoBackupAt?.let { last ->
+                                Text(
+                                    text = "Última copia: " + formatDate(last) + " " + formatTime(last),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = "Copia cifrada a una carpeta que elijas",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            TextButton(
+                                onClick = {
+                                    autoBackupFolderIntent = AutoBackupFolderIntent.Enable
+                                    folderPicker()
+                                },
+                                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) { Text("Configurar") }
+                        }
+                        backupHealthText?.let { line ->
+                            Text(
+                                text = line,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (backupHealth?.lastError != null) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
                     }
                     androidx.compose.material3.Switch(
                         checked = autoBackupEnabled,
@@ -515,10 +573,13 @@ fun SettingsScreen(
                             )
                         }
                     }
+                }
+                if (autoBackupEnabled || autoBackupTreeUri != null) {
                     Separator()
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .clickable(enabled = !autoBackupRunning) {
                                 exportViewModel.backupNow()
                             }
@@ -682,6 +743,24 @@ fun SettingsScreen(
                     exportViewModel.exportWithPicker(exportEncrypted, password)
                 }
             },
+        )
+    }
+
+    pendingImport?.let { (content, name) ->
+        val label = name ?: "el archivo elegido"
+        val encrypted = dev.tubolsillo.app.core.crypto.isEncryptedBackup(content)
+        ConfirmDeleteDialog(
+            title = "¿Restaurar respaldo?",
+            message = "Se reemplazarán los datos actuales de la app por los de «$label». " +
+                "Los movimientos y ajustes que no estén en el archivo se perderán." +
+                if (encrypted) " Después se pedirá la contraseña del respaldo." else "",
+            confirmLabel = "Restaurar",
+            onConfirm = {
+                pendingImport = null
+                if (encrypted) lockedImport = content to name
+                else exportViewModel.importBackup(content, name)
+            },
+            onDismiss = { pendingImport = null },
         )
     }
 

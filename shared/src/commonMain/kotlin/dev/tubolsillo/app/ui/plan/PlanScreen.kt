@@ -84,14 +84,14 @@ fun PlanScreen(
         title = monthLabel(month),
         onBack = onBack,
         actions = {
-            IconButton(onClick = { viewModel.previousMonth() }) {
+            IconButton(onClick = { viewModel.previousMonth() }, modifier = Modifier.size(48.dp)) {
                 Icon(
                     Icons.Filled.ChevronLeft,
                     contentDescription = "Mes anterior",
                     tint = MaterialTheme.colorScheme.primary,
                 )
             }
-            IconButton(onClick = { viewModel.nextMonth() }) {
+            IconButton(onClick = { viewModel.nextMonth() }, modifier = Modifier.size(48.dp)) {
                 Icon(
                     Icons.Filled.ChevronRight,
                     contentDescription = "Mes siguiente",

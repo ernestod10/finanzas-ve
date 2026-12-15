@@ -50,4 +50,25 @@ class BudgetRepository(
         // El widget de disponible muestra el avance del presupuesto del mes.
         runCatching { widgetUpdater.refresh() }
     }
+
+    /**
+     * Copia los límites del mes anterior al mes indicado sin pisar los que ya
+     * existen en el mes actual. Devuelve cuántos presupuestos se copiaron.
+     */
+    suspend fun copyFromPreviousMonth(month: String): Int {
+        val copies = budgetsToCopy(budgetDao.getAllForExport(), month)
+        if (copies.isEmpty()) return 0
+        budgetDao.upsertAll(copies)
+        runCatching { widgetUpdater.refresh() }
+        return copies.size
+    }
+}
+
+/** Límites del mes anterior que faltan en [month], listos para insertar. */
+internal fun budgetsToCopy(all: List<BudgetEntity>, month: String): List<BudgetEntity> {
+    val previous = MonthBuckets.plusMonths(month, -1)
+    val existing = all.filter { it.month == month }.map { it.tagName }.toSet()
+    return all
+        .filter { it.month == previous && it.tagName !in existing }
+        .map { it.copy(id = 0, month = month) }
 }

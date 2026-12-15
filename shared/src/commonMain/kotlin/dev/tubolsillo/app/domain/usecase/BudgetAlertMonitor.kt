@@ -129,11 +129,13 @@ class BudgetAlertMonitor(
         try {
             if (!store.budgetAlertsEnabled.first()) return
 
+            val muted = store.budgetMutedKeys()
             if (!store.budgetAlertsPrimed()) {
                 store.recordBudgetAlertKeys(
                     snapshot.month,
                     BudgetAlerts.currentKeys(
                         snapshot.month, snapshot.data.rows, snapshot.categoryIdByTag,
+                        silenced = muted,
                     ),
                 )
                 store.setBudgetAlertsPrimed()
@@ -146,6 +148,7 @@ class BudgetAlertMonitor(
                 rows = snapshot.data.rows,
                 categoryIdByTag = snapshot.categoryIdByTag,
                 alreadyNotified = store.budgetAlertSentKeys(),
+                silenced = muted,
             )
             val toRecord = if (paused) {
                 alerts.map { it.key }.toSet()
@@ -165,7 +168,10 @@ class BudgetAlertMonitor(
         val data = source.observeMonth(month).first()
         val categories = source.observeCategories().first()
         val keys = BudgetAlerts.currentKeys(
-            month, data.rows, categories.associate { it.name to it.id },
+            month,
+            data.rows,
+            categories.associate { it.name to it.id },
+            silenced = store.budgetMutedKeys(),
         )
         suppression.lock()
         try {

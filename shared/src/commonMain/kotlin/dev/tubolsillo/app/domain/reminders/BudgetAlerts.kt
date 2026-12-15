@@ -32,11 +32,13 @@ object BudgetAlerts {
         rows: List<TagBudgetView>,
         categoryIdByTag: Map<String, Long>,
         alreadyNotified: Set<String>,
+        silenced: Set<String> = emptySet(),
     ): List<BudgetAlert> = rows.mapNotNull { row ->
         val limit = row.limitUsd ?: return@mapNotNull null
         if (limit <= 0.0) return@mapNotNull null
         val level = row.level
         if (level == BudgetLevel.OK) return@mapNotNull null
+        if (muteKey(month, row.tagName) in silenced) return@mapNotNull null
 
         val categoryId = categoryIdByTag[row.tagName]
         val prefix = month + ":" + categoryRef(categoryId, row.tagName) + ":"
@@ -83,12 +85,16 @@ object BudgetAlerts {
      * Claves de todas las categorías que hoy están en WARN u OVER. Se usan para
      * el primer arranque y para absorber importaciones sin notificar.
      */
+    /** Clave estable para silenciar una categoría durante un mes. */
+    fun muteKey(month: String, tagName: String): String = month + ":mute:" + tagName
+
     fun currentKeys(
         month: String,
         rows: List<TagBudgetView>,
         categoryIdByTag: Map<String, Long>,
+        silenced: Set<String> = emptySet(),
     ): Set<String> = rows
-        .filter { it.level != BudgetLevel.OK }
+        .filter { it.level != BudgetLevel.OK && muteKey(month, it.tagName) !in silenced }
         .map { key(month, categoryIdByTag[it.tagName], it.tagName, it.level) }
         .toSet()
 

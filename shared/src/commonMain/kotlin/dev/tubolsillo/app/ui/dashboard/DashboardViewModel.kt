@@ -12,9 +12,11 @@ import dev.tubolsillo.app.domain.repo.PlanRepository
 import dev.tubolsillo.app.domain.repo.TagRepository
 import dev.tubolsillo.app.domain.repo.TransactionRepository
 import dev.tubolsillo.app.domain.usecase.BankMatchCandidate
+import dev.tubolsillo.app.core.db.entity.TransactionEntity
 import dev.tubolsillo.app.domain.model.AccountKind
 import dev.tubolsillo.app.domain.model.Institution
 import dev.tubolsillo.app.domain.model.PlanMonthData
+import dev.tubolsillo.app.domain.model.SourceType
 import dev.tubolsillo.app.domain.model.TransactionCategory
 import dev.tubolsillo.app.domain.usecase.CreateCasheaPurchase
 import dev.tubolsillo.app.domain.usecase.CreateTransfer
@@ -43,7 +45,7 @@ class DashboardViewModel(
     private val createTransfer: CreateTransfer,
     statsRepository: dev.tubolsillo.app.domain.repo.StatsRepository,
     private val periodState: dev.tubolsillo.app.ui.period.PeriodState,
-    settings: dev.tubolsillo.app.domain.repo.SettingsRepository,
+    private val settings: dev.tubolsillo.app.domain.repo.SettingsRepository,
     private val analyzer: dev.tubolsillo.app.domain.ai.CaptureAnalyzer,
     private val undoRunner: UndoRunner,
 ) : ViewModel() {
@@ -225,6 +227,14 @@ class DashboardViewModel(
     val categories: StateFlow<List<dev.tubolsillo.app.core.db.entity.CategoryEntity>> =
         categoryRepository.categoriesState
 
+    /** Último gasto manual repetible, para el atajo "Repetir último gasto". */
+    val lastManualExpense: StateFlow<TransactionEntity?> = transactionRepository.observeAll()
+        .map { all ->
+            all.filter { isRepeatableManualExpense(it) }
+                .maxWithOrNull(compareBy({ it.occurredAt }, { it.id }))
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
     val allTags: StateFlow<List<dev.tubolsillo.app.core.db.entity.TagEntity>> =
         tagRepository.observeAll()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -314,6 +324,7 @@ class DashboardViewModel(
             )
             if (userCategoryId != null) {
                 transactionRepository.setUserCategory(txId, userCategoryId, learnMerchant = true)
+                settings.recordRecentCategory(expense = amountMinor < 0L, categoryId = userCategoryId)
             }
             return txId
     }
@@ -413,3 +424,11 @@ class DashboardViewModel(
         }
     }
 }
+
+/** Gasto manual que se puede repetir con un toque desde Inicio. */
+internal fun isRepeatableManualExpense(tx: TransactionEntity): Boolean =
+    tx.source == SourceType.MANUAL.key &&
+        tx.amountMinor < 0L &&
+        tx.transferPairId == null &&
+        tx.category != TransactionCategory.TRANSFER.key &&
+        tx.category != TransactionCategory.LOAN.key

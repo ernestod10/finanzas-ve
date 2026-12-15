@@ -2,8 +2,10 @@ package dev.tubolsillo.app.domain.model
 
 import dev.tubolsillo.app.core.db.entity.SavingsContributionEntity
 import dev.tubolsillo.app.core.db.entity.SavingsGoalEntity
+import dev.tubolsillo.app.core.time.MonthBuckets
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class SavingsTest {
@@ -73,5 +75,69 @@ class SavingsTest {
         )
         assertEquals(1, views.size)
         assertEquals(2L, views.single().id)
+    }
+
+    @Test
+    fun `la sugerencia mensual redondea hacia arriba con fecha limite`() {
+        val now = 1_000_000_000_000L
+        val view = SavingsBuilder.build(
+            listOf(goal(1, 200_000, deadline = now + 90 * dayMs)),
+            listOf(contribution(1, 100_000)),
+        ).single()
+        // Faltan 100.000 en 3 meses: 33.333,34 → 33.334 minor (centavos).
+        assertEquals(33_334L, view.suggestedPerMonth(now))
+    }
+
+    @Test
+    fun `sin fecha la sugerencia reparte en seis meses`() {
+        val now = 1_000_000_000_000L
+        val view = SavingsBuilder.build(
+            listOf(goal(1, 60_000)),
+            emptyList(),
+        ).single()
+        assertEquals(10_000L, view.suggestedPerMonth(now))
+    }
+
+    @Test
+    fun `meta completa y fecha vencida tienen estado propio`() {
+        val now = 1_000_000_000_000L
+        val complete = SavingsBuilder.build(
+            listOf(goal(1, 100_000, deadline = now + 30 * dayMs)),
+            listOf(contribution(1, 100_000)),
+        ).single()
+        assertTrue(complete.isComplete)
+        assertEquals(0L, complete.suggestedPerMonth(now))
+
+        val overdue = SavingsBuilder.build(
+            listOf(goal(2, 100_000, deadline = now - dayMs)),
+            listOf(contribution(2, 40_000)),
+        ).single()
+        assertTrue(overdue.isOverdue(now))
+        assertEquals(null, overdue.suggestedPerMonth(now))
+    }
+
+    @Test
+    fun `el aporte automatico solo vence el dia configurado y una vez por mes`() {
+        val dueDay = MonthBuckets.dateIn("2026-12", 15)
+        val before = MonthBuckets.dateIn("2026-12", 10)
+        val after = MonthBuckets.dateIn("2026-12", 20)
+        val config = SavingsAutoContribution(
+            goalId = 1,
+            amountMinor = 10_000,
+            currency = "USD",
+            dayOfMonth = 15,
+            accountId = 3,
+        )
+        assertFalse(config.isDue(before))
+        assertTrue(config.isDue(after))
+        assertFalse(config.copy(lastAppliedMonth = "2026-12").isDue(after))
+        // Próximo aporte: este mes si aún no llega el día, hoy si ya toca,
+        // y el mes siguiente si este mes ya se aplicó.
+        assertEquals(dueDay, config.nextContributionAt(before))
+        assertEquals(MonthBuckets.startOfDay(after), config.nextContributionAt(after))
+        assertEquals(
+            MonthBuckets.dateIn("2027-01", 15),
+            config.copy(lastAppliedMonth = "2026-12").nextContributionAt(after),
+        )
     }
 }

@@ -14,6 +14,8 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import dev.tubolsillo.app.core.platform.dataStorePath
 import dev.tubolsillo.app.core.time.nowMillis
 import dev.tubolsillo.app.domain.backup.AutoBackupSettings
+import dev.tubolsillo.app.domain.model.SavingsAutoContribution
+import dev.tubolsillo.app.domain.reminders.BudgetAlerts
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -23,6 +25,62 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.serialization.Serializable
+
+/** Borrador del alta manual que el usuario eligió conservar al salir. */
+@Serializable
+data class RecordDraft(
+    val isTransfer: Boolean = false,
+    val income: Boolean = false,
+    val accountId: Long? = null,
+    val toAccountId: Long? = null,
+    val amountText: String = "",
+    val amountInText: String = "",
+    val description: String = "",
+    val categoryId: Long? = null,
+    val occurredAt: Long? = null,
+) {
+    companion object {
+        fun kindOf(isTransfer: Boolean, income: Boolean): String = when {
+            isTransfer -> "transfer"
+            income -> "income"
+            else -> "expense"
+        }
+    }
+}
+
+internal fun encodeRecordDraft(draft: RecordDraft): String =
+    kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        .encodeToString(RecordDraft.serializer(), draft)
+
+internal fun decodeRecordDraft(raw: String?): RecordDraft? {
+    if (raw.isNullOrBlank()) return null
+    return runCatching {
+        kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+            .decodeFromString(RecordDraft.serializer(), raw)
+    }.getOrNull()
+}
+
+internal const val RECENT_CATEGORY_LIMIT = 6
+
+internal fun parseRecentCategoryIds(raw: String?): List<Long> =
+    raw?.split(',')
+        ?.mapNotNull { it.trim().toLongOrNull() }
+        ?.filter { it > 0L }
+        ?.distinct()
+        ?.take(RECENT_CATEGORY_LIMIT)
+        .orEmpty()
+
+internal fun mergeRecentCategoryIds(
+    current: List<Long>,
+    categoryId: Long,
+    limit: Int = RECENT_CATEGORY_LIMIT,
+): List<Long> =
+    if (categoryId <= 0L) current.take(limit)
+    else (listOf(categoryId) + current.filter { it != categoryId }).take(limit)
+
+internal fun encodeRecentCategoryIds(ids: List<Long>): String =
+    ids.take(RECENT_CATEGORY_LIMIT).joinToString(",")
 
 /**
  * Último snapshot de tasas publicado por el endpoint (todas en bolívares por
@@ -115,8 +173,52 @@ class SettingsRepository() : AutoBackupSettings, BudgetAlertStore, RatesStore {
         val BUDGET_ALERTS_ENABLED = booleanPreferencesKey("budget_alerts_enabled")
         val BUDGET_ALERT_KEYS = stringPreferencesKey("budget_alert_keys")
         val BUDGET_ALERTS_PRIMED = booleanPreferencesKey("budget_alerts_primed")
+        // Categorías silenciadas este mes: "yyyy-MM:mute:<tagName>" por línea.
+        val BUDGET_MUTED_KEYS = stringPreferencesKey("budget_muted_keys")
+        // Aportes mensuales automáticos de metas, serializados en JSON.
+        val SAVINGS_AUTO = stringPreferencesKey("savings_auto_contributions")
         // Ubii: sus compras a cuotas solo se muestran si el usuario las activa.
         val UBII_ENABLED = booleanPreferencesKey("ubii_enabled")
+        // Categorías usadas recientemente en el alta manual (ids CSV, máx. 6).
+        val RECENT_CATEGORY_EXPENSE = stringPreferencesKey("recent_category_expense")
+        val RECENT_CATEGORY_INCOME = stringPreferencesKey("recent_category_income")
+        // Borrador del alta manual por tipo, para reanudar al volver.
+        val RECORD_DRAFT_EXPENSE = stringPreferencesKey("record_draft_expense")
+        val RECORD_DRAFT_INCOME = stringPreferencesKey("record_draft_income")
+        val RECORD_DRAFT_TRANSFER = stringPreferencesKey("record_draft_transfer")
+    }
+
+    private fun draftKey(kind: String): Preferences.Key<String> = when (kind) {
+        RecordDraft.kindOf(isTransfer = false, income = true) -> Keys.RECORD_DRAFT_INCOME
+        RecordDraft.kindOf(isTransfer = true, income = false) -> Keys.RECORD_DRAFT_TRANSFER
+        else -> Keys.RECORD_DRAFT_EXPENSE
+    }
+
+    suspend fun loadRecordDraft(kind: String): RecordDraft? =
+        decodeRecordDraft(dataStore.data.first()[draftKey(kind)])
+
+    suspend fun saveRecordDraft(kind: String, draft: RecordDraft) {
+        dataStore.edit { it[draftKey(kind)] = encodeRecordDraft(draft) }
+    }
+
+    suspend fun clearRecordDraft(kind: String) {
+        dataStore.edit { it.remove(draftKey(kind)) }
+    }
+
+    suspend fun recentCategoryIds(expense: Boolean): List<Long> =
+        parseRecentCategoryIds(
+            dataStore.data.first()[
+                if (expense) Keys.RECENT_CATEGORY_EXPENSE else Keys.RECENT_CATEGORY_INCOME,
+            ],
+        )
+
+    suspend fun recordRecentCategory(expense: Boolean, categoryId: Long) {
+        val key = if (expense) Keys.RECENT_CATEGORY_EXPENSE else Keys.RECENT_CATEGORY_INCOME
+        dataStore.edit { prefs ->
+            val merged = mergeRecentCategoryIds(parseRecentCategoryIds(prefs[key]), categoryId)
+            if (merged.isEmpty()) prefs.remove(key)
+            else prefs[key] = encodeRecentCategoryIds(merged)
+        }
     }
 
     val rateSource: StateFlow<String> =
@@ -420,6 +522,88 @@ class SettingsRepository() : AutoBackupSettings, BudgetAlertStore, RatesStore {
         dataStore.edit { it[Keys.BUDGET_ALERTS_PRIMED] = true }
     }
 
+    override suspend fun budgetMutedKeys(): Set<String> =
+        dataStore.data.first()[Keys.BUDGET_MUTED_KEYS]
+            ?.lineSequence()
+            ?.filter { it.isNotBlank() }
+            ?.toSet()
+            .orEmpty()
+
+    /** Claves completas "yyyy-MM:mute:<tagName>" silenciadas (observable para la UI). */
+    val budgetMutedKeysState: StateFlow<Set<String>> =
+        dataStore.data.map { prefs ->
+            prefs[Keys.BUDGET_MUTED_KEYS]
+                ?.lineSequence()
+                ?.filter { it.isNotBlank() }
+                ?.toSet()
+                .orEmpty()
+        }.stateIn(scope, SharingStarted.Eagerly, emptySet())
+
+    suspend fun setBudgetMuted(month: String, tagName: String, muted: Boolean) {
+        dataStore.edit { prefs ->
+            val current = prefs[Keys.BUDGET_MUTED_KEYS]
+                ?.lineSequence()
+                ?.filter { it.isNotBlank() }
+                ?.toSet()
+                .orEmpty()
+            val updated = updateBudgetMutedKeys(current, month, tagName, muted)
+            if (updated.isEmpty()) prefs.remove(Keys.BUDGET_MUTED_KEYS)
+            else prefs[Keys.BUDGET_MUTED_KEYS] = updated.joinToString("\n")
+        }
+    }
+
+    val savingsAutoContributions: StateFlow<List<SavingsAutoContribution>> =
+        dataStore.data.map { decodeSavingsAutoContributions(it[Keys.SAVINGS_AUTO]) }
+            .stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    suspend fun savingsAutoContributionsNow(): List<SavingsAutoContribution> =
+        decodeSavingsAutoContributions(dataStore.data.first()[Keys.SAVINGS_AUTO])
+
+    suspend fun saveSavingsAutoContribution(config: SavingsAutoContribution) {
+        dataStore.edit { prefs ->
+            val current = decodeSavingsAutoContributions(prefs[Keys.SAVINGS_AUTO])
+                .filter { it.goalId != config.goalId }
+            prefs[Keys.SAVINGS_AUTO] = encodeSavingsAutoContributions(current + config)
+        }
+    }
+
+    suspend fun removeSavingsAutoContribution(goalId: Long) {
+        dataStore.edit { prefs ->
+            val remaining = decodeSavingsAutoContributions(prefs[Keys.SAVINGS_AUTO])
+                .filter { it.goalId != goalId }
+            if (remaining.isEmpty()) prefs.remove(Keys.SAVINGS_AUTO)
+            else prefs[Keys.SAVINGS_AUTO] = encodeSavingsAutoContributions(remaining)
+        }
+    }
+
+    suspend fun markSavingsAutoContributionApplied(goalId: Long, month: String) {
+        dataStore.edit { prefs ->
+            val updated = decodeSavingsAutoContributions(prefs[Keys.SAVINGS_AUTO]).map {
+                if (it.goalId == goalId) it.copy(lastAppliedMonth = month) else it
+            }
+            if (updated.isEmpty()) prefs.remove(Keys.SAVINGS_AUTO)
+            else prefs[Keys.SAVINGS_AUTO] = encodeSavingsAutoContributions(updated)
+        }
+    }
+
+    private fun decodeSavingsAutoContributions(raw: String?): List<SavingsAutoContribution> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+                .decodeFromString(
+                    kotlinx.serialization.builtins.ListSerializer(SavingsAutoContribution.serializer()),
+                    raw,
+                )
+        }.getOrDefault(emptyList())
+    }
+
+    private fun encodeSavingsAutoContributions(list: List<SavingsAutoContribution>): String =
+        kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+            .encodeToString(
+                kotlinx.serialization.builtins.ListSerializer(SavingsAutoContribution.serializer()),
+                list,
+            )
+
     val ubiiEnabled: StateFlow<Boolean> =
         dataStore.data.map { it[Keys.UBII_ENABLED] ?: false }
             .stateIn(scope, SharingStarted.Eagerly, false)
@@ -462,6 +646,23 @@ class SettingsRepository() : AutoBackupSettings, BudgetAlertStore, RatesStore {
         )
         return obj.toString()
     }
+}
+
+/**
+ * Agrega o quita el silencio de una categoría en [month] y descarta los meses
+ * anteriores: el silencio vence solo al cambiar de mes.
+ */
+internal fun updateBudgetMutedKeys(
+    current: Set<String>,
+    month: String,
+    tagName: String,
+    muted: Boolean,
+): Set<String> {
+    val prefix = month + ":"
+    val kept = current.filterTo(mutableSetOf()) { it.startsWith(prefix) }
+    val key = BudgetAlerts.muteKey(month, tagName)
+    if (muted) kept += key else kept -= key
+    return kept
 }
 
 /** Fusiona las tasas de un día sin borrar las series que ya estaban guardadas. */

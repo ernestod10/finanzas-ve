@@ -18,6 +18,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -42,6 +43,7 @@ import dev.tubolsillo.app.core.money.MinorConversion
 import dev.tubolsillo.app.core.money.MoneyFormatter
 import dev.tubolsillo.app.core.time.MonthBuckets
 import dev.tubolsillo.app.core.time.nowMillis
+import dev.tubolsillo.app.domain.model.SavingsAutoContribution
 import dev.tubolsillo.app.domain.model.SavingsGoalView
 import dev.tubolsillo.app.ui.components.AmountField
 import dev.tubolsillo.app.ui.components.ConfirmDeleteDialog
@@ -72,15 +74,25 @@ fun SavingsScreen(
     val accounts by viewModel.accounts.collectAsState()
     val rates by viewModel.rates.collectAsState()
     val message by viewModel.message.collectAsState()
+    val autoContributions by viewModel.autoContributions.collectAsState()
     var adding by remember { mutableStateOf(false) }
     var addingAccount by remember { mutableStateOf(false) }
     var contributing by remember { mutableStateOf<SavingsGoalView?>(null) }
+    var autoGoal by remember { mutableStateOf<SavingsGoalView?>(null) }
     var deleting by remember { mutableStateOf<SavingsGoalView?>(null) }
     val snackbar = LocalSnackbar.current
 
     LaunchedEffect(message) {
-        message?.let { text ->
-            snackbar?.show(text)
+        message?.let { msg ->
+            val txId = msg.undoContributionTxId
+            if (txId != null) {
+                snackbar?.show(
+                    message = msg.text,
+                    actionLabel = "Deshacer",
+                ) { viewModel.undoContribution(txId) }
+            } else {
+                snackbar?.show(msg.text)
+            }
             viewModel.clearMessage()
         }
     }
@@ -109,7 +121,11 @@ fun SavingsScreen(
                         GoalRow(
                             goal = goal,
                             nowMs = viewModel.now(),
+                            autoContribution = autoContributions.firstOrNull { it.goalId == goal.id },
                             onContribute = { contributing = goal },
+                            onQuickContribute = { viewModel.contributeSuggested(goal) },
+                            onConfigureAuto = { autoGoal = goal },
+                            onRemoveAuto = { viewModel.removeAutoContribution(goal) },
                             onDelete = { deleting = goal },
                         )
                     }
@@ -157,10 +173,25 @@ fun SavingsScreen(
             },
         )
     }
+    autoGoal?.let { goal ->
+        AutoContributionDialog(
+            goal = goal,
+            existing = autoContributions.firstOrNull { it.goalId == goal.id },
+            accounts = accounts,
+            nowMs = viewModel.now(),
+            onDismiss = { autoGoal = null },
+            onCreateAccount = { addingAccount = true },
+            onSave = { amount, day, accountId ->
+                viewModel.saveAutoContribution(goal, amount, day, accountId)
+                autoGoal = null
+            },
+        )
+    }
     deleting?.let { goal ->
+        val savedText = MoneyFormatter.formatMinor(goal.savedMinor, goal.currency)
         ConfirmDeleteDialog(
             title = "¿Archivar «${goal.name}»?",
-            message = "El objetivo dejará de mostrarse. Los aportes registrados se conservan.",
+            message = "El objetivo tiene $savedText ahorrados. Dejará de mostrarse y los aportes registrados se conservan.",
             confirmLabel = "Archivar",
             destructive = false,
             onConfirm = {
@@ -180,9 +211,15 @@ fun SavingsScreen(
 private fun GoalRow(
     goal: SavingsGoalView,
     nowMs: Long,
+    autoContribution: SavingsAutoContribution?,
     onContribute: () -> Unit,
+    onQuickContribute: () -> Unit,
+    onConfigureAuto: () -> Unit,
+    onRemoveAuto: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val overdue = goal.isOverdue(nowMs)
+    val suggestion = goal.suggestedPerMonth(nowMs)
     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
@@ -204,26 +241,74 @@ private fun GoalRow(
         Spacer(Modifier.height(8.dp))
         ThinBar(progress = goal.progress, over = false)
         Spacer(Modifier.height(6.dp))
+        if (!goal.isComplete) {
+            Text(
+                text = "Faltan " + MoneyFormatter.formatMinor(goal.remainingMinor, goal.currency),
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = dev.tubolsillo.app.ui.theme.TNUM),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         Text(
-            text = buildString {
-                if (goal.isComplete) {
-                    append("¡Completado!")
-                } else {
-                    append("Faltan ").append(MoneyFormatter.formatMinor(goal.remainingMinor, goal.currency))
-                    goal.perMonthNeeded(nowMs)?.let { perMonth ->
-                        append(" · ").append(MoneyFormatter.formatMinor(perMonth, goal.currency))
-                        append(" por mes")
-                    }
-                }
+            text = when {
+                goal.isComplete -> "Meta completada"
+                overdue -> "Fecha vencida"
+                suggestion != null && goal.deadlineAt != null ->
+                    "Sugerido: " + MoneyFormatter.formatMinor(suggestion, goal.currency) +
+                        " al mes para llegar en " + formatDate(goal.deadlineAt)
+                suggestion != null ->
+                    "Sin fecha · Sugerido: " + MoneyFormatter.formatMinor(suggestion, goal.currency) +
+                        " al mes (a 6 meses)"
+                else -> ""
             },
             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = dev.tubolsillo.app.ui.theme.TNUM),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = when {
+                goal.isComplete -> MaterialTheme.colorScheme.primary
+                overdue -> MaterialTheme.colorScheme.error
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            },
         )
         Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
             TextButton(onClick = onDelete) {
                 Text("Eliminar", color = MaterialTheme.colorScheme.error)
             }
+            if (!goal.isComplete && suggestion != null) {
+                TextButton(onClick = onQuickContribute) { Text("Aportar este mes") }
+            }
             TextButton(onClick = onContribute) { Text("Apartar") }
+        }
+        if (autoContribution != null || !goal.isComplete) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Aporte mensual automático",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    if (autoContribution != null) {
+                        Text(
+                            text = "Próximo aporte: " +
+                                formatDate(autoContribution.nextContributionAt(nowMs)) +
+                                " · " +
+                                MoneyFormatter.formatMinor(
+                                    autoContribution.amountMinor,
+                                    autoContribution.currency,
+                                ),
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFeatureSettings = dev.tubolsillo.app.ui.theme.TNUM,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Switch(
+                    checked = autoContribution != null,
+                    onCheckedChange = { checked ->
+                        if (checked) onConfigureAuto() else onRemoveAuto()
+                    },
+                )
+            }
         }
     }
 }
@@ -376,6 +461,7 @@ private fun ContributeDialog(
                             onClick = { amount = quick.toString() },
                             shape = TubolsilloShapes.chip,
                             color = TubolsilloColors.tileFill,
+                            modifier = Modifier.heightIn(min = 48.dp),
                         ) {
                             Text(
                                 text = quick.toString(),
@@ -476,6 +562,104 @@ private fun ContributeDialog(
                     .parsePositive(amount, goal.currency) != null,
                 onClick = { onSave(amount, accountId) },
             ) { Text("Apartar") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
+}
+
+@Composable
+private fun AutoContributionDialog(
+    goal: SavingsGoalView,
+    existing: SavingsAutoContribution?,
+    accounts: List<AccountEntity>,
+    nowMs: Long,
+    onDismiss: () -> Unit,
+    onCreateAccount: () -> Unit,
+    onSave: (amount: String, day: String, accountId: Long?) -> Unit,
+) {
+    val defaultMinor = existing?.amountMinor
+        ?: goal.suggestedPerMonth(nowMs)?.let { minOf(it, goal.remainingMinor) }
+        ?: goal.remainingMinor
+    var amount by remember(goal.id, existing?.amountMinor) {
+        mutableStateOf(
+            if (defaultMinor > 0) MoneyFormatter.formatMinor(defaultMinor, goal.currency, withSymbol = false)
+            else "",
+        )
+    }
+    var day by remember(goal.id, existing?.dayOfMonth) {
+        mutableStateOf((existing?.dayOfMonth ?: 1).toString())
+    }
+    var accountId by remember(goal.id, existing?.accountId, accounts) {
+        mutableStateOf(
+            existing?.accountId
+                ?: (accounts.firstOrNull { it.currency.equals(goal.currency, ignoreCase = true) }
+                    ?: accounts.firstOrNull())?.id,
+        )
+    }
+    val dayInt = day.toIntOrNull()?.takeIf { it in 1..31 }
+    val amountValid = AmountNormalizer.parseMinor(amount, goal.currency)?.let { it > 0 } == true
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Aporte mensual para «${goal.name}»") },
+        text = {
+            Column {
+                Text(
+                    text = "Se apartará automáticamente cada mes el día indicado, desde la cuenta elegida.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                AmountField(
+                    value = amount,
+                    onValueChange = { amount = it },
+                    label = "Monto (" + goal.currency + ")",
+                    currencyCode = goal.currency,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+                OutlinedTextField(
+                    value = day,
+                    onValueChange = { value -> day = value.filter { it.isDigit() }.take(2) },
+                    label = { Text("Día del mes (1 a 31)") },
+                    singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Done,
+                    ),
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+                if (accounts.isNotEmpty()) {
+                    Text(
+                        text = "Sale de",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                    accounts.forEach { account ->
+                        AccountChoice(
+                            name = account.name,
+                            detail = account.currency,
+                            selected = accountId == account.id,
+                            onClick = { accountId = account.id },
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "No tienes cuentas: crea una para programar el aporte.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                    TextButton(
+                        onClick = onCreateAccount,
+                        modifier = Modifier.padding(top = 4.dp),
+                    ) { Text("Crear cuenta") }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = amountValid && dayInt != null && accountId != null,
+                onClick = { dayInt?.let { onSave(amount, it.toString(), accountId) } },
+            ) { Text("Programar") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
     )

@@ -11,6 +11,7 @@ interface BudgetAlertStore {
     suspend fun recordBudgetAlertKeys(month: String, keys: Set<String>)
     suspend fun budgetAlertsPrimed(): Boolean
     suspend fun setBudgetAlertsPrimed()
+    suspend fun budgetMutedKeys(): Set<String> = emptySet()
 }
 
 /** Origen del presupuesto y las categorías que observa el monitor. */

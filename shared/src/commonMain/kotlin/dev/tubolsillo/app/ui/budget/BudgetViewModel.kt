@@ -9,9 +9,12 @@ import dev.tubolsillo.app.domain.model.BudgetMonthData
 import dev.tubolsillo.app.domain.model.PlanMonthData
 import dev.tubolsillo.app.domain.repo.BudgetRepository
 import dev.tubolsillo.app.domain.repo.PlanRepository
+import dev.tubolsillo.app.domain.repo.SettingsRepository
 import dev.tubolsillo.app.ui.period.PeriodState
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -20,6 +23,7 @@ class BudgetViewModel(
     private val budgetRepository: BudgetRepository,
     private val planRepository: PlanRepository,
     private val periodState: PeriodState,
+    private val settings: SettingsRepository,
 ) : ViewModel() {
 
     /** Mismo mes que Inicio y Estadísticas. */
@@ -32,6 +36,16 @@ class BudgetViewModel(
     val planData: StateFlow<PlanMonthData?> =
         periodState.month.flatMapLatest { planRepository.observeMonth(it) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    private val _message = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = _message.asStateFlow()
+
+    /** Claves "yyyy-MM:mute:<tag>" de categorías silenciadas este mes. */
+    val mutedKeys: StateFlow<Set<String>> = settings.budgetMutedKeysState
+
+    fun clearMessage() {
+        _message.value = null
+    }
 
     fun nextMonth() {
         periodState.shift(1)
@@ -46,6 +60,25 @@ class BudgetViewModel(
         val minor = AmountNormalizer.parseMinor(amountText, currencyCode) ?: return
         viewModelScope.launch {
             budgetRepository.setBudget(periodState.month.value, tagName, minor, currencyCode)
+        }
+    }
+
+    /** Copia los límites del mes anterior que no existan en el mes visible. */
+    fun copyPreviousMonth() {
+        viewModelScope.launch {
+            val count = budgetRepository.copyFromPreviousMonth(periodState.month.value)
+            _message.value = if (count == 0) {
+                "No hay presupuestos nuevos para copiar del mes anterior."
+            } else {
+                if (count == 1) "1 presupuesto copiado." else "$count presupuestos copiados."
+            }
+        }
+    }
+
+    /** Silencia o reactiva los avisos de una categoría por el mes visible. */
+    fun setMuted(tagName: String, muted: Boolean) {
+        viewModelScope.launch {
+            settings.setBudgetMuted(periodState.month.value, tagName, muted)
         }
     }
 

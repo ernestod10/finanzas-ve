@@ -284,6 +284,28 @@ class TransactionRepository(
     }
 
     /**
+     * Pares manual <-> banco que ya conviven en la base y aún no se combinaron.
+     * Revisa solo los últimos 180 días y evita repetir un manual o un banco en
+     * dos pares: se queda con el mejor candidato de cada manual.
+     */
+    suspend fun findManualBankMatches(nowMs: Long = nowMillis()): List<ManualBankMatch> {
+        val manuals = transactionDao.findManualMatchCandidates(
+            from = nowMs - MANUAL_MATCH_LOOKBACK_MS,
+            limit = MANUAL_MATCH_SCAN_LIMIT,
+        )
+        val usedBanks = mutableSetOf<Long>()
+        val matches = mutableListOf<ManualBankMatch>()
+        for (manual in manuals) {
+            val candidate = findBankMatchesForManual(manual.id)
+                .firstOrNull { it.transaction.id !in usedBanks }
+                ?: continue
+            usedBanks += candidate.transaction.id
+            matches += ManualBankMatch(manual = manual, bank = candidate)
+        }
+        return matches
+    }
+
+    /**
      * Combina un movimiento manual con la transacción bancaria equivalente:
      * queda solo el banco, con la categoría/etiquetas/reparto del manual, y se
      * revierte el delta de saldo que había aplicado el manual. Devuelve lo
@@ -668,7 +690,20 @@ class TransactionRepository(
         database.useWriterConnection { transactor ->
             transactor.withTransaction(Transactor.SQLiteTransactionType.IMMEDIATE) { block() }
         }
+
+    companion object {
+        private const val DAY_MS = 24 * 60 * 60 * 1000L
+        /** Ventana de búsqueda de duplicados existentes: 180 días. */
+        const val MANUAL_MATCH_LOOKBACK_MS = 180 * DAY_MS
+        private const val MANUAL_MATCH_SCAN_LIMIT = 500
+    }
 }
+
+/** Par manual/banco parecido detectado para revisar desde Registros. */
+data class ManualBankMatch(
+    val manual: TransactionEntity,
+    val bank: BankMatchCandidate,
+)
 
 /** Instantánea de un movimiento borrado para el "Deshacer" de la snackbar. */
 data class DeletedTransaction(

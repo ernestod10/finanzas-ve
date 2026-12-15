@@ -81,7 +81,7 @@ fun MetricCard(
                 fontFeatureSettings = TNUM,
             ),
             color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
         if (delta != null) {

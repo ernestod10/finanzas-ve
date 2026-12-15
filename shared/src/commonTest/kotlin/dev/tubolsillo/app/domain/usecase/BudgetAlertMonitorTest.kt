@@ -47,6 +47,7 @@ class BudgetAlertMonitorTest {
         var primed: Boolean,
         private var keys: Set<String> = emptySet(),
         enabled: Boolean = true,
+        private val muted: Set<String> = emptySet(),
     ) : BudgetAlertStore {
         override val budgetAlertsEnabled = MutableStateFlow(enabled)
         val recorded = mutableListOf<Set<String>>()
@@ -63,6 +64,8 @@ class BudgetAlertMonitorTest {
         override suspend fun setBudgetAlertsPrimed() {
             primed = true
         }
+
+        override suspend fun budgetMutedKeys(): Set<String> = muted
     }
 
     private class FakeNotifier(private val result: Boolean = true) : BudgetAlertNotifier {
@@ -146,5 +149,24 @@ class BudgetAlertMonitorTest {
 
         assertTrue(notifier.alerts.isEmpty())
         assertTrue(store.budgetAlertSentKeys().any { it.endsWith(":7:WARN") })
+    }
+
+    @Test
+    fun `una categoria silenciada este mes no notifica`() = runTest {
+        val store = FakeStore(
+            primed = true,
+            muted = setOf(dev.tubolsillo.app.domain.reminders.BudgetAlerts.muteKey(month, "Comida")),
+        )
+        val notifier = FakeNotifier()
+        val monitor = BudgetAlertMonitor(
+            FakeSource(monthData(row(spent = 1600.0, limit = 1500.0))),
+            store,
+            notifier,
+        )
+
+        monitor.evaluateNow()
+
+        assertTrue(notifier.alerts.isEmpty())
+        assertTrue(store.budgetAlertSentKeys().isEmpty())
     }
 }

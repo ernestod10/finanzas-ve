@@ -132,6 +132,24 @@ class WorkManagerScheduler(private val context: android.content.Context) : Backg
         WorkManager.getInstance(context).cancelUniqueWork(UNIQUE_AUTO_BACKUP)
     }
 
+    override fun scheduleSavingsAutoContribution() {
+        val request = PeriodicWorkRequestBuilder<
+            dev.tubolsillo.app.data.source.savings.SavingsAutoContributionWorker
+        >(1, TimeUnit.DAYS)
+            .setInitialDelay(hoursUntilNine(), TimeUnit.MILLISECONDS)
+            .setConstraints(Constraints.Builder().setRequiresBatteryNotLow(true).build())
+            .build()
+        WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+            UNIQUE_SAVINGS_AUTO,
+            ExistingPeriodicWorkPolicy.KEEP,
+            request,
+        )
+    }
+
+    override fun cancelSavingsAutoContribution() {
+        WorkManager.getInstance(context).cancelUniqueWork(UNIQUE_SAVINGS_AUTO)
+    }
+
     /** Primer aviso a las 9:00 locales, no a la hora en que se abrió la app. */
     private fun hoursUntilNine(): Long {
         val calendar = java.util.Calendar.getInstance().apply {
@@ -166,5 +184,6 @@ class WorkManagerScheduler(private val context: android.content.Context) : Backg
         const val UNIQUE_REMINDERS = "due_reminders_daily"
         const val UNIQUE_RATES = "rates_refresh_periodic"
         const val UNIQUE_AUTO_BACKUP = "auto_backup_periodic"
+        const val UNIQUE_SAVINGS_AUTO = "savings_auto_contribution_daily"
     }
 }

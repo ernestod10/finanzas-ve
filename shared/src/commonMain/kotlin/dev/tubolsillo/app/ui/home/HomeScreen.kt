@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -67,11 +68,16 @@ import dev.tubolsillo.app.core.time.nowMillis
 import dev.tubolsillo.app.domain.model.AccountKind
 import dev.tubolsillo.app.domain.model.BudgetMonthData
 import dev.tubolsillo.app.domain.model.PlanMonthData
+import dev.tubolsillo.app.domain.model.TagBudgetView
+import dev.tubolsillo.app.domain.reminders.BudgetAlerts
 import dev.tubolsillo.app.domain.repo.AccountRepository
 import dev.tubolsillo.app.domain.repo.RatesRefresher
 import dev.tubolsillo.app.domain.repo.StatsData
+import dev.tubolsillo.app.domain.repo.SyncHealthRepository
+import dev.tubolsillo.app.domain.repo.SyncHealthSources
 import dev.tubolsillo.app.ui.budget.BudgetViewModel
 import dev.tubolsillo.app.ui.components.AccountTileGrid
+import dev.tubolsillo.app.ui.components.AmountField
 import dev.tubolsillo.app.ui.components.CaptureSetupBanner
 import dev.tubolsillo.app.ui.components.CardAction
 import dev.tubolsillo.app.ui.components.CardHeader
@@ -89,6 +95,8 @@ import dev.tubolsillo.app.ui.components.monthLabel
 import dev.tubolsillo.app.ui.components.parseAccountColor
 import dev.tubolsillo.app.ui.dashboard.AddAccountDialog
 import dev.tubolsillo.app.ui.dashboard.DashboardViewModel
+import dev.tubolsillo.app.ui.settings.autoBackupStatusText
+import dev.tubolsillo.app.ui.settings.backupHealthLine
 import dev.tubolsillo.app.ui.theme.TNUM
 import dev.tubolsillo.app.ui.theme.TubolsilloColors
 import dev.tubolsillo.app.ui.theme.TubolsilloShapes
@@ -164,6 +172,8 @@ fun HomeScreen(
     onOpenRates: () -> Unit,
     onManageCategories: () -> Unit,
     onOpenCredits: () -> Unit = {},
+    onConfigureBackup: () -> Unit = {},
+    onRepeatLastExpense: () -> Unit = {},
     initialTab: Int? = null,
     onInitialTabApplied: () -> Unit = {},
     viewModel: DashboardViewModel = koinViewModel(),
@@ -178,11 +188,21 @@ fun HomeScreen(
     val ratesSnapshot by viewModel.ratesSnapshot.collectAsState()
     val month by viewModel.month.collectAsState()
     val budget by budgetViewModel.monthData.collectAsState()
+    val budgetMessage by budgetViewModel.message.collectAsState()
+    val budgetMutedKeys by budgetViewModel.mutedKeys.collectAsState()
     val pendingInstallments by creditsViewModel.pendingInstallments.collectAsState()
+    val creditsOverview by creditsViewModel.overview.collectAsState()
+    val lastManualExpense by viewModel.lastManualExpense.collectAsState()
     val settings: dev.tubolsillo.app.domain.repo.SettingsRepository = org.koin.compose.koinInject()
     val accountRepository: AccountRepository = org.koin.compose.koinInject()
     val ratesRefresher: RatesRefresher = org.koin.compose.koinInject()
     val hideBalance by settings.hideBalance.collectAsState()
+    val autoBackupEnabled by settings.autoBackupEnabled.collectAsState()
+    val autoBackupFrequency by settings.autoBackupFrequency.collectAsState()
+    val lastAutoBackupAt by settings.lastAutoBackupAt.collectAsState()
+    val syncHealthRepository: SyncHealthRepository = org.koin.compose.koinInject()
+    val healthBySource by syncHealthRepository.observe().collectAsState(initial = emptyMap())
+    val backupHealth = healthBySource[SyncHealthSources.BACKUP]
     val snackbar = LocalSnackbar.current
     val scope = rememberCoroutineScope()
 
@@ -195,7 +215,14 @@ fun HomeScreen(
             onInitialTabApplied()
         }
     }
+    LaunchedEffect(budgetMessage) {
+        budgetMessage?.let { text ->
+            snackbar?.show(text)
+            budgetViewModel.clearMessage()
+        }
+    }
     var showAddAccount by remember { mutableStateOf(false) }
+    var editingBudget by remember { mutableStateOf<TagBudgetView?>(null) }
     // Long-press en una cuenta: acciones rápidas sin entrar al detalle.
     var accountActions by remember { mutableStateOf<dev.tubolsillo.app.domain.model.AccountBalanceView?>(null) }
     var archiving by remember { mutableStateOf<dev.tubolsillo.app.domain.model.AccountBalanceView?>(null) }
@@ -313,7 +340,13 @@ fun HomeScreen(
                         loading = true,
                     )
                 }
-                item(key = "new-record") { NewRecordCard(onNewRecord = onNewRecord) }
+                item(key = "new-record") {
+                    NewRecordCard(
+                        onNewRecord = onNewRecord,
+                        lastExpense = null,
+                        onRepeatLastExpense = onRepeatLastExpense,
+                    )
+                }
                 item(key = "accounts-h") { SectionHeader(title = "Mis cuentas") }
                 item(key = "accounts") { AccountsSkeleton() }
                 item(key = "rates") {
@@ -327,6 +360,15 @@ fun HomeScreen(
                 }
                 item(key = "metrics") { MetricsGrid(stats = null, loading = true) }
             } else if (accounts.isEmpty()) {
+                item(key = "balance") {
+                    BalanceCard(
+                        assetsUsd = 0.0,
+                        vesPerDollar = vesPerDollar,
+                        hidden = hideBalance,
+                        safe = null,
+                        onToggleHidden = { scope.launch { settings.setHideBalance(!hideBalance) } },
+                    )
+                }
                 item(key = "empty-accounts") {
                     EmptyState(
                         title = "Agrega tu primera cuenta",
@@ -345,6 +387,19 @@ fun HomeScreen(
                     )
                 }
                 item(key = "credits") { HomeCreditsCard(onOpenCredits = onOpenCredits) }
+                item(key = "backup-status") {
+                    BackupStatusRow(
+                        status = autoBackupStatusText(
+                            enabled = autoBackupEnabled,
+                            lastAutoBackupAt = lastAutoBackupAt,
+                            frequency = autoBackupFrequency,
+                            nowMs = nowMillis(),
+                        ),
+                        healthLine = backupHealthLine(backupHealth, nowMillis()),
+                        healthError = backupHealth?.lastError != null,
+                        onConfigure = onConfigureBackup,
+                    )
+                }
             } else {
                 item(key = "capture-banner") { CaptureSetupBanner() }
                 item(key = "balance") {
@@ -356,7 +411,13 @@ fun HomeScreen(
                         onToggleHidden = { scope.launch { settings.setHideBalance(!hideBalance) } },
                     )
                 }
-                item(key = "new-record") { NewRecordCard(onNewRecord = onNewRecord) }
+                item(key = "new-record") {
+                    NewRecordCard(
+                        onNewRecord = onNewRecord,
+                        lastExpense = lastManualExpense,
+                        onRepeatLastExpense = onRepeatLastExpense,
+                    )
+                }
                 item(key = "accounts-h") { SectionHeader(title = "Mis cuentas") }
                 item(key = "accounts") {
                     AccountTileGrid(
@@ -372,6 +433,16 @@ fun HomeScreen(
                         onAccountLongClick = { accountActions = it },
                     )
                 }
+                val upcoming = upcomingPayments(creditsOverview, nowMillis())
+                if (upcoming.isNotEmpty()) {
+                    item(key = "upcoming") {
+                        UpcomingDueCard(
+                            items = upcoming,
+                            onOpenCredits = onOpenCredits,
+                            onOpenPurchases = onOpenPurchases,
+                        )
+                    }
+                }
                 // Las tasas son una utilidad: van después de lo que el usuario
                 // mira todos los días (saldo, alta rápida y cuentas).
                 item(key = "rates") {
@@ -384,6 +455,19 @@ fun HomeScreen(
                     )
                 }
                 item(key = "credits") { HomeCreditsCard(onOpenCredits = onOpenCredits) }
+                item(key = "backup-status") {
+                    BackupStatusRow(
+                        status = autoBackupStatusText(
+                            enabled = autoBackupEnabled,
+                            lastAutoBackupAt = lastAutoBackupAt,
+                            frequency = autoBackupFrequency,
+                            nowMs = nowMillis(),
+                        ),
+                        healthLine = backupHealthLine(backupHealth, nowMillis()),
+                        healthError = backupHealth?.lastError != null,
+                        onConfigure = onConfigureBackup,
+                    )
+                }
                 item(key = "period") {
                     PeriodSelector(
                         month = month,
@@ -416,9 +500,29 @@ fun HomeScreen(
                     onAction = onManageCategories,
                 )
             }
-            item(key = "budget") { BudgetCard(budget = budget) }
+            item(key = "budget") {
+                BudgetCard(
+                    budget = budget,
+                    month = budget?.month ?: month,
+                    mutedKeys = budgetMutedKeys,
+                    onEdit = { editingBudget = it },
+                    onToggleMute = { row, muted -> budgetViewModel.setMuted(row.tagName, muted) },
+                    onCopyPrevious = { budgetViewModel.copyPreviousMonth() },
+                )
+            }
         }
     }
+    }
+
+    editingBudget?.let { row ->
+        BudgetEditDialog(
+            row = row,
+            onDismiss = { editingBudget = null },
+            onSave = { tagName, amount, currency ->
+                budgetViewModel.setBudget(tagName, amount, currency)
+                editingBudget = null
+            },
+        )
     }
 
     if (showAddAccount) {
@@ -498,9 +602,12 @@ fun HomeScreen(
     archiving?.let { acc ->
         val accountId = acc.accountId
         val accountName = acc.name
+        val balanceText = acc.balanceMinor?.let {
+            "Saldo actual: " + MoneyFormatter.formatMinor(abs(it), acc.currencyCode) + ". "
+        } ?: ""
         dev.tubolsillo.app.ui.components.ConfirmDeleteDialog(
             title = "¿Archivar «" + accountName + "»?",
-            message = "Deja de mostrarse en Inicio. Sus movimientos se conservan.",
+            message = balanceText + "Deja de mostrarse en Inicio. Sus movimientos se conservan.",
             onConfirm = {
                 viewModel.archiveAccount(accountId)
                 archiving = null
@@ -695,7 +802,8 @@ private fun RateTile(
                 text = label.uppercase(),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
             )
             Spacer(Modifier.height(4.dp))
             Text(
@@ -705,7 +813,9 @@ private fun RateTile(
                     fontFeatureSettings = TNUM,
                 ),
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
             caption?.let {
                 Spacer(Modifier.height(2.dp))
@@ -714,7 +824,8 @@ private fun RateTile(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
-                    maxLines = 2,
+                    maxLines = 3,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 )
             }
         }
@@ -727,6 +838,173 @@ private fun homePercent(value: Double): String {
     return (scaled / 10).toString() + "," + kotlin.math.abs(scaled % 10).toString() + " %"
 }
 
+internal data class UpcomingPayment(
+    val key: String,
+    val title: String,
+    val dueAt: Long,
+    val amountMinor: Long,
+    val currency: String,
+    val isInstallment: Boolean,
+    val institutionKey: String,
+)
+
+/** Pagos de deudas que vencen desde hoy hasta [days] días después. */
+internal fun upcomingPayments(
+    overview: dev.tubolsillo.app.domain.model.CreditsOverview,
+    nowMs: Long,
+    days: Int = 7,
+    zone: kotlinx.datetime.TimeZone = kotlinx.datetime.TimeZone.currentSystemDefault(),
+): List<UpcomingPayment> {
+    val start = dev.tubolsillo.app.core.time.MonthBuckets.startOfDay(nowMs, zone)
+    val end = start + (days + 1) * 86_400_000L
+    val payments = mutableListOf<UpcomingPayment>()
+    overview.items.forEach { item ->
+        if (item.kind == AccountKind.CREDIT_CARD) {
+            val due = item.dueAt
+            val amount = item.minPaymentMinor ?: item.nextInstallmentMinor ?: 0L
+            if (due != null && due >= start && due < end && amount > 0L) {
+                payments += UpcomingPayment(
+                    key = "card:" + item.accountId,
+                    title = item.name,
+                    dueAt = due,
+                    amountMinor = amount,
+                    currency = item.currency,
+                    isInstallment = false,
+                    institutionKey = item.institutionKey,
+                )
+            }
+        } else if (item.kind == AccountKind.BNPL ||
+            item.institutionKey == dev.tubolsillo.app.domain.model.Institution.CASHEA.key ||
+            item.institutionKey == dev.tubolsillo.app.domain.model.Institution.UBII.key
+        ) {
+            item.installmentLines
+                .filter { !it.isPaid && it.amountMinor > 0L && it.dueAt >= start && it.dueAt < end }
+                .forEach { line ->
+                    val name = line.description.ifBlank { item.name }
+                    val title = if (line.numberInGroup > 0) {
+                        name + " · Cuota " + line.numberInGroup
+                    } else {
+                        name
+                    }
+                    payments += UpcomingPayment(
+                        key = "inst:" + line.id,
+                        title = title,
+                        dueAt = line.dueAt,
+                        amountMinor = line.amountMinor,
+                        currency = line.currency,
+                        isInstallment = true,
+                        institutionKey = item.institutionKey,
+                    )
+                }
+        }
+    }
+    return payments.sortedWith(compareBy({ it.dueAt }, { it.title }))
+}
+
+/** Total de los vencimientos solo cuando todos comparten moneda. */
+internal fun upcomingPaymentsTotalMinor(items: List<UpcomingPayment>): Long? {
+    if (items.isEmpty()) return null
+    if (items.map { it.currency.uppercase() }.distinct().size != 1) return null
+    return items.sumOf { it.amountMinor }
+}
+
+@Composable
+private fun UpcomingDueCard(
+    items: List<UpcomingPayment>,
+    onOpenCredits: () -> Unit,
+    onOpenPurchases: (String) -> Unit,
+) {
+    if (items.isEmpty()) return
+    TubolsilloCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = Icons.Filled.CalendarMonth,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "Próximos 7 días",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        items.forEachIndexed { index, item ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clickable {
+                        if (item.isInstallment) onOpenPurchases(item.institutionKey)
+                        else onOpenCredits()
+                    }
+                    .padding(vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = item.title,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = dayMonthLabel(item.dueAt),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(
+                    text = MoneyFormatter.formatMinor(item.amountMinor, item.currency),
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontFeatureSettings = TNUM,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            if (index != items.lastIndex) {
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
+                )
+            }
+        }
+        val total = upcomingPaymentsTotalMinor(items)
+        if (total != null) {
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Total",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = MoneyFormatter.formatMinor(total, items.first().currency),
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontFeatureSettings = TNUM,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+    }
+}
+
 /** El total en cuentas, con su equivalencia en bolívares. */
 @Composable
 private fun BalanceCard(
@@ -737,6 +1015,7 @@ private fun BalanceCard(
     onToggleHidden: () -> Unit,
     loading: Boolean = false,
 ) {
+    var showSafeInfo by remember { mutableStateOf(false) }
     TubolsilloCard {
         if (loading) {
             Text(
@@ -783,20 +1062,25 @@ private fun BalanceCard(
         )
         // El "te queda" vive en la misma tarjeta: dos cifras grandes compitiendo
         // era el principal ruido de Inicio.
-        if (safe != null) {
-            Spacer(Modifier.height(10.dp))
-            HorizontalDivider(
-                thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
-            )
-            Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Te queda para gastar",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+        Spacer(Modifier.height(10.dp))
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { showSafeInfo = true },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Te queda para gastar",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (safe != null) {
                     Text(
                         text = if (hidden) "••••••" else MoneyFormatter.formatUsd(safe.freeUsd),
                         style = MaterialTheme.typography.titleLarge.copy(
@@ -812,9 +1096,102 @@ private fun BalanceCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                } else {
+                    Text(
+                        text = "Agrega una cuenta o registra tu primer gasto para empezar a ver cuánto te queda.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
+            Icon(
+                imageVector = Icons.Filled.ChevronRight,
+                contentDescription = "¿Cómo se calcula?",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
         }
+    }
+    if (showSafeInfo) {
+        SafeToSpendDialog(
+            safe = safe,
+            hidden = hidden,
+            onDismiss = { showSafeInfo = false },
+        )
+    }
+}
+
+@Composable
+private fun SafeToSpendDialog(
+    safe: dev.tubolsillo.app.domain.model.SafeToSpend?,
+    hidden: Boolean,
+    onDismiss: () -> Unit,
+) {
+    fun amount(value: Double): String =
+        if (hidden) "••••••" else MoneyFormatter.formatUsd(value)
+
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("¿Cómo se calcula?") },
+        text = {
+            if (safe == null) {
+                Text(
+                    text = "Aún no hay datos suficientes",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            } else {
+                Column {
+                    Text(
+                        text = "Es tu saldo líquido menos lo comprometido del mes, repartido entre los días que quedan.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    SafeRow("Saldo líquido", amount(safe.liquidUsd))
+                    SafeRow("Gastos del plan del mes", if (hidden) "••••••" else "− " + amount(safe.planPendingUsd))
+                    SafeRow("Cuotas pendientes", if (hidden) "••••••" else "− " + amount(safe.installmentDueUsd))
+                    SafeRow("Otros compromisos", if (hidden) "••••••" else "− " + amount(safe.cardDueUsd))
+                    Spacer(Modifier.height(8.dp))
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    SafeRow("Disponible total", amount(safe.freeUsd), bold = true)
+                    SafeRow(
+                        "Por día (" + safe.daysLeft + (if (safe.daysLeft == 1) " día)" else " días)"),
+                        amount(safe.perDayUsd),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Cerrar") }
+        },
+    )
+}
+
+@Composable
+private fun SafeRow(label: String, value: String, bold: Boolean = false) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = value,
+            style = (if (bold) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodySmall)
+                .copy(fontFeatureSettings = TNUM),
+            color = MaterialTheme.colorScheme.onSurface,
+        )
     }
 }
 
@@ -862,18 +1239,118 @@ private fun HomeLoadErrorCard(onRetry: () -> Unit) {
     }
 }
 
+@Composable
+private fun BackupStatusRow(
+    status: dev.tubolsillo.app.ui.settings.AutoBackupStatus,
+    healthLine: String?,
+    healthError: Boolean,
+    onConfigure: () -> Unit,
+) {
+    Surface(
+        shape = TubolsilloShapes.field,
+        color = TubolsilloColors.tileFill,
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (!status.enabled) Modifier.clickable(onClick = onConfigure) else Modifier
+            ),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = status.message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (status.warning) MaterialTheme.colorScheme.error
+                    else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                if (!status.enabled) {
+                    TextButton(
+                        onClick = onConfigure,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) { Text("Configurar") }
+                }
+            }
+            healthLine?.let { line ->
+                Text(
+                    text = line,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (healthError) MaterialTheme.colorScheme.error
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
 /**
  * Alta rápida compacta: dos acciones en un solo renglón. Antes era una tarjeta
  * verde grande con dos filas que ocupaba media pantalla y se confundía con un
  * botón de la app; el FAB ya ofrece el resto de las altas.
  */
 @Composable
-private fun NewRecordCard(onNewRecord: (Boolean) -> Unit) {
+private fun NewRecordCard(
+    onNewRecord: (Boolean) -> Unit,
+    lastExpense: dev.tubolsillo.app.core.db.entity.TransactionEntity? = null,
+    onRepeatLastExpense: () -> Unit = {},
+) {
     val primary = MaterialTheme.colorScheme.primary
     val ink = MaterialTheme.colorScheme.onPrimary
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        QuickAction("Gasto", Icons.Filled.ArrowUpward, ink, Modifier.weight(1f)) { onNewRecord(false) }
-        QuickAction("Ingreso", Icons.Filled.ArrowDownward, ink, Modifier.weight(1f)) { onNewRecord(true) }
+    Column {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            QuickAction("Gasto", Icons.Filled.ArrowUpward, ink, Modifier.weight(1f)) { onNewRecord(false) }
+            QuickAction("Ingreso", Icons.Filled.ArrowDownward, ink, Modifier.weight(1f)) { onNewRecord(true) }
+        }
+        if (lastExpense != null) {
+            Spacer(Modifier.height(8.dp))
+            Surface(
+                shape = TubolsilloShapes.field,
+                color = TubolsilloColors.tileFill,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(TubolsilloShapes.field)
+                    .clickable(onClick = onRepeatLastExpense),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ReceiptLong,
+                        contentDescription = null,
+                        tint = primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Repetir último gasto",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = primary,
+                        )
+                        Text(
+                            text = lastExpense.description.ifBlank { "Gasto" } + " · " +
+                                MoneyFormatter.formatMinor(abs(lastExpense.amountMinor), lastExpense.currency),
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = TNUM),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Filled.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -892,6 +1369,7 @@ private fun QuickAction(
     ) {
         Row(
             modifier = Modifier
+                .heightIn(min = 48.dp)
                 .clip(TubolsilloShapes.field)
                 .clickable(onClick = onClick)
                 .padding(horizontal = 14.dp, vertical = 12.dp),
@@ -1052,7 +1530,14 @@ private fun PlanCard(plan: PlanMonthData?, onOpenPlan: () -> Unit) {
 }
 
 @Composable
-private fun BudgetCard(budget: BudgetMonthData?) {
+private fun BudgetCard(
+    budget: BudgetMonthData?,
+    month: String,
+    mutedKeys: Set<String>,
+    onEdit: (TagBudgetView) -> Unit,
+    onToggleMute: (TagBudgetView, Boolean) -> Unit,
+    onCopyPrevious: () -> Unit,
+) {
     TubolsilloCard {
         if (budget == null || budget.rows.none { it.limitUsd != null || it.spentUsd > 0 }) {
             Text(
@@ -1065,6 +1550,9 @@ private fun BudgetCard(budget: BudgetMonthData?) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            TextButton(onClick = onCopyPrevious) {
+                Text("Copiar presupuestos del mes anterior")
+            }
             return@TubolsilloCard
         }
 
@@ -1074,14 +1562,29 @@ private fun BudgetCard(budget: BudgetMonthData?) {
             val limit = row.limitUsd
             val progress = if (limit != null && limit > 0) (row.spentUsd / limit).toFloat() else 1f
             val over = limit != null && row.spentUsd > limit
+            val muted = BudgetAlerts.muteKey(month, row.tagName) in mutedKeys
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = row.tagName,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
-                )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onEdit(row) }
+                    .padding(vertical = 2.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = row.tagName,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (muted) {
+                        Text(
+                            text = "Silenciada este mes",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
                 Text(
                     text = if (limit != null) {
                         MoneyFormatter.formatUsd(row.spentUsd) + " de " + MoneyFormatter.formatUsd(limit)
@@ -1098,9 +1601,79 @@ private fun BudgetCard(budget: BudgetMonthData?) {
                 progress = progress,
                 color = if (over) MaterialTheme.colorScheme.error else color,
             )
-            if (index != rows.lastIndex) Spacer(Modifier.height(14.dp))
+            Row(
+                horizontalArrangement = Arrangement.End,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                TextButton(onClick = { onToggleMute(row, !muted) }) {
+                    Text(if (muted) "Reactivar avisos" else "Silenciar por este mes")
+                }
+            }
+            if (index != rows.lastIndex) Spacer(Modifier.height(6.dp))
+        }
+        TextButton(onClick = onCopyPrevious) {
+            Text("Copiar presupuestos del mes anterior")
         }
     }
+}
+
+@Composable
+private fun BudgetEditDialog(
+    row: TagBudgetView,
+    onDismiss: () -> Unit,
+    onSave: (tagName: String, amount: String, currency: String) -> Unit,
+) {
+    val initialCurrency = row.limitCurrency ?: "USD"
+    var amount by remember(row.tagName, row.limitMinor, initialCurrency) {
+        mutableStateOf(
+            row.limitMinor?.let {
+                MoneyFormatter.formatMinor(it, initialCurrency, withSymbol = false)
+            } ?: "",
+        )
+    }
+    var currency by remember(row.tagName) { mutableStateOf(initialCurrency) }
+    val valid = dev.tubolsillo.app.core.money.AmountValidation.parsePositive(amount, currency) != null
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Límite de " + row.tagName) },
+        text = {
+            Column {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("USD", "VES").forEach { code ->
+                        val selected = currency == code
+                        Surface(
+                            onClick = { currency = code },
+                            shape = TubolsilloShapes.chip,
+                            color = if (selected) MaterialTheme.colorScheme.primary
+                            else TubolsilloColors.tileFill,
+                        ) {
+                            Text(
+                                text = code,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (selected) MaterialTheme.colorScheme.onPrimary
+                                else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                            )
+                        }
+                    }
+                }
+                AmountField(
+                    value = amount,
+                    onValueChange = { amount = it },
+                    label = "Límite mensual (" + currency + ")",
+                    currencyCode = currency,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = valid,
+                onClick = { onSave(row.tagName, amount, currency) },
+            ) { Text("Guardar") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
 }
 
 @Composable

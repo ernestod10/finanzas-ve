@@ -250,7 +250,7 @@ private fun SelectableRow(
             text = title,
             style = MaterialTheme.typography.bodyLarge,
             color = if (enabled) MaterialTheme.colorScheme.onSurface
-            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+            else MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (!subtitle.isNullOrBlank()) {
             Text(

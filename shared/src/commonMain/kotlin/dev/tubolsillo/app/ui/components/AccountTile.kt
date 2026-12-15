@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -66,7 +67,7 @@ fun AccountTile(
 
     Surface(
         modifier = modifier
-            .height(TileHeight)
+            .heightIn(min = TileHeight)
             .then(
                 if (onLongClick != null) {
                     Modifier.combinedClickable(
@@ -83,7 +84,7 @@ fun AccountTile(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight()
+                .heightIn(min = TileHeight)
                 .padding(10.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -97,7 +98,7 @@ fun AccountTile(
                     Text(
                         text = if (kind == AccountKind.BNPL) "Cuotas" else "Tarjeta",
                         style = MaterialTheme.typography.labelSmall,
-                        color = ink.copy(alpha = 0.75f),
+                        color = ink.copy(alpha = 0.9f),
                     )
                 }
             }
@@ -121,7 +122,7 @@ fun AccountTile(
                         fontFeatureSettings = TNUM,
                     ),
                     color = ink,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -137,7 +138,7 @@ fun AddAccountTile(
 ) {
     Surface(
         onClick = onClick,
-        modifier = modifier.height(TileHeight),
+        modifier = modifier.heightIn(min = TileHeight),
         shape = TileShape,
         color = TubolsilloColors.tileFill,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),

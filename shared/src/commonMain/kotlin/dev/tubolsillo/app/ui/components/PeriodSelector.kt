@@ -44,7 +44,7 @@ fun PeriodSelector(
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onPrevious) {
+            IconButton(onClick = onPrevious, modifier = Modifier.size(48.dp)) {
                 Icon(
                     Icons.Filled.ChevronLeft,
                     contentDescription = "Mes anterior",
@@ -69,7 +69,7 @@ fun PeriodSelector(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
             }
-            IconButton(onClick = onNext) {
+            IconButton(onClick = onNext, modifier = Modifier.size(48.dp)) {
                 Icon(
                     Icons.Filled.ChevronRight,
                     contentDescription = "Mes siguiente",
