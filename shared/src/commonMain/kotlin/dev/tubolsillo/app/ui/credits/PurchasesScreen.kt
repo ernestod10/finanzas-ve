@@ -4,6 +4,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,6 +15,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -50,6 +54,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.tubolsillo.app.core.db.dao.TransactionWithTags
 import dev.tubolsillo.app.core.db.entity.AccountEntity
@@ -529,6 +535,8 @@ private fun PurchasesSummary(
                 fontFeatureSettings = TNUM,
             ),
             color = TubolsilloColors.negative,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
         )
         if (item.debtMinor != pendingMinor) {
             Text(
@@ -615,10 +623,18 @@ private fun AccountMetric(label: String, value: String) {
             text = label,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
         )
+        Spacer(Modifier.width(8.dp))
         Text(
             text = value,
             style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = TNUM),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.End,
+            modifier = Modifier.widthIn(max = 150.dp),
         )
     }
 }
@@ -662,8 +678,11 @@ private fun PurchaseCard(
                         fontWeight = FontWeight.SemiBold,
                         fontFeatureSettings = TNUM,
                     ),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
+            Spacer(Modifier.width(8.dp))
             PurchaseStatusChip(group)
         }
         Spacer(Modifier.height(10.dp))
@@ -681,6 +700,8 @@ private fun PurchaseCard(
                 MoneyFormatter.formatMinor(group.remainingMinor, group.currency),
             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = TNUM),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 4.dp),
         )
 
@@ -766,6 +787,7 @@ private fun PurchaseStatusChip(group: PurchaseGroup) {
         else -> MaterialTheme.colorScheme.primary
     }
     Surface(
+        modifier = Modifier.widthIn(max = 120.dp),
         shape = RoundedCornerShape(50),
         color = color.copy(alpha = 0.14f),
     ) {
@@ -773,6 +795,9 @@ private fun PurchaseStatusChip(group: PurchaseGroup) {
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
             color = color,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
         )
     }
@@ -798,6 +823,8 @@ private fun PendingLineRow(
                 style = MaterialTheme.typography.bodySmall,
                 color = if (line.isOverdue) MaterialTheme.colorScheme.error
                 else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = MoneyFormatter.formatMinor(line.amountMinor, line.currency),
@@ -805,6 +832,8 @@ private fun PendingLineRow(
                     fontWeight = FontWeight.SemiBold,
                     fontFeatureSettings = TNUM,
                 ),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         }
         TextButton(
@@ -815,40 +844,51 @@ private fun PendingLineRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PaidLineRow(
     line: InstallmentLine,
     onUndo: () -> Unit,
     onEdit: () -> Unit,
 ) {
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            imageVector = Icons.Filled.Check,
-            contentDescription = null,
-            tint = TubolsilloColors.positive,
-            modifier = Modifier.size(18.dp),
-        )
-        Spacer(Modifier.size(8.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "Cuota " + line.numberInGroup + " · " + paidMethodLabel(line),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = Icons.Filled.Check,
+                contentDescription = null,
+                tint = TubolsilloColors.positive,
+                modifier = Modifier.size(18.dp),
             )
-            Text(
-                text = formatDate(line.paymentAt ?: line.dueAt),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Spacer(Modifier.size(8.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Cuota " + line.numberInGroup + " · " + paidMethodLabel(line),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = formatDate(line.paymentAt ?: line.dueAt),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         if (!line.isCaptured) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
                 TextButton(
                     onClick = onEdit,
                     contentPadding = PaddingValues(horizontal = 8.dp),
@@ -889,6 +929,7 @@ private fun InstallmentDetailSheet(
                 text = line.description,
                 style = MaterialTheme.typography.bodyLarge,
                 maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
             line.purchaseAt?.let { purchaseAt ->
                 Text(
@@ -978,13 +1019,21 @@ private fun CalendarSummary(view: CalendarView) {
                     text = dayMonthLabel(week.weekStart) + " – " + dayMonthLabel(week.weekEnd),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
+                Spacer(Modifier.width(8.dp))
                 Text(
                     text = formatTotals(week.totals),
                     style = MaterialTheme.typography.bodySmall.copy(
                         fontWeight = FontWeight.SemiBold,
                         fontFeatureSettings = TNUM,
                     ),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.widthIn(max = 130.dp),
                 )
             }
         }
@@ -1002,12 +1051,19 @@ private fun CalendarDayHeader(day: CalendarDay, today: LocalDate) {
         Text(
             text = calendarDayTitle(day.date, day.dayStartMs, today),
             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
+        Spacer(Modifier.width(8.dp))
         Text(
             text = formatTotals(day.totals),
             style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TNUM),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.End,
+            modifier = Modifier.widthIn(max = 130.dp),
         )
     }
 }
@@ -1027,6 +1083,7 @@ private fun CalendarLineRow(entry: CalendarEntry) {
                 text = entry.merchant,
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = "Cuota " + line.numberInGroup + " de " + line.groupSize +
@@ -1034,8 +1091,11 @@ private fun CalendarLineRow(entry: CalendarEntry) {
                 style = MaterialTheme.typography.bodySmall,
                 color = if (entry.isOverdue) MaterialTheme.colorScheme.error
                 else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         }
+        Spacer(Modifier.width(8.dp))
         Text(
             text = MoneyFormatter.formatMinor(line.amountMinor, line.currency),
             style = MaterialTheme.typography.bodyMedium.copy(
@@ -1044,6 +1104,10 @@ private fun CalendarLineRow(entry: CalendarEntry) {
             ),
             color = if (entry.isOverdue) MaterialTheme.colorScheme.error
             else MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.End,
+            modifier = Modifier.widthIn(max = 130.dp),
         )
     }
 }
@@ -1120,7 +1184,7 @@ private fun EditInstallmentDialog(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun AddPurchaseSheet(
     defaultCurrency: String,
@@ -1219,7 +1283,10 @@ private fun AddPurchaseSheet(
                 style = MaterialTheme.typography.titleSmall,
                 modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 listOf(3, 6, 9, 12).forEach { option ->
                     FilterChip(
                         selected = installments == option,
@@ -1344,7 +1411,10 @@ private fun AddPurchaseSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 val today = MonthBuckets.startOfDay(nowMillis())
                 val day = MonthBuckets.startOfDay(purchaseAt)
                 FilterChip(

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -286,12 +287,17 @@ private fun DebtCard(
                         text = dayMonthLabel(installment.dueAtMillis),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
+                    Spacer(Modifier.width(8.dp))
                     MoneyText(
                         amountMinor = installment.amountMinor,
                         currency = currency,
                         style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 2,
+                        modifier = Modifier.widthIn(max = 120.dp),
                     )
                 }
             }
@@ -314,12 +320,18 @@ private fun AmountRow(label: String, amountMinor: Long, currency: String) {
             text = label,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
+        Spacer(Modifier.width(8.dp))
         MoneyText(
             amountMinor = amountMinor,
             currency = currency,
             style = MaterialTheme.typography.bodyLarge,
+            maxLines = 2,
+            textAlign = androidx.compose.ui.text.style.TextAlign.End,
+            modifier = Modifier.widthIn(max = 140.dp),
         )
     }
 }

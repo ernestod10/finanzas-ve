@@ -5,6 +5,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,6 +39,7 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.tubolsillo.app.core.db.entity.CaptureEventEntity
 import dev.tubolsillo.app.core.money.MoneyFormatter
@@ -66,6 +69,7 @@ import org.koin.compose.viewmodel.koinViewModel
  * monto, moneda, comercio y últimos 4. Nunca escribe solo; el usuario confirma
  * y los datos pasan al alta manual.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ReviewScreen(
     onBack: () -> Unit,
@@ -141,24 +145,38 @@ fun ReviewScreen(
 
         if (selectedIds.isNotEmpty()) {
             item(key = "selection") {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = selectedIds.size.toString() + " seleccionada(s)",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    TextButton(onClick = { selectedIds = emptySet() }) { Text("Cancelar") }
-                    TextButton(
-                        onClick = {
-                            if (selectedIds.size > 5) confirmBulk = true else dismissSelected()
-                        },
-                    ) { Text("Descartar seleccionadas", color = MaterialTheme.colorScheme.error) }
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(onClick = { selectedIds = emptySet() }) { Text("Cancelar", maxLines = 1) }
+                        TextButton(
+                            onClick = {
+                                if (selectedIds.size > 5) confirmBulk = true else dismissSelected()
+                            },
+                        ) {
+                            Text(
+                                "Descartar seleccionadas",
+                                color = MaterialTheme.colorScheme.error,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -303,6 +321,8 @@ private fun BatchAnalyzeCard(
                     text = "Analizar pendientes",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = when {
@@ -312,12 +332,15 @@ private fun BatchAnalyzeCard(
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
+            Spacer(Modifier.width(8.dp))
             if (batch == null) {
-                TextButton(onClick = onStart, enabled = pending > 0) { Text("Analizar") }
+                TextButton(onClick = onStart, enabled = pending > 0) { Text("Analizar", maxLines = 1) }
             } else {
-                TextButton(onClick = onCancel) { Text("Cancelar") }
+                TextButton(onClick = onCancel) { Text("Cancelar", maxLines = 1) }
             }
         }
         batch?.let { running ->
@@ -398,13 +421,18 @@ private fun ReviewCard(
                             .orEmpty(),
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = dayLabel(event.capturedAt) + " · " + formatTime(event.capturedAt),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
+            Spacer(Modifier.width(8.dp))
             Text(
                 text = if (ParseStatus.fromKey(event.parseStatus) == ParseStatus.FAILED) "Error" else "Sin leer",
                 style = MaterialTheme.typography.labelSmall,
@@ -413,6 +441,8 @@ private fun ReviewCard(
                 } else {
                     MaterialTheme.colorScheme.tertiary
                 },
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
             if (selectionMode) {
                 Spacer(Modifier.width(4.dp))
@@ -460,38 +490,42 @@ private fun ReviewCard(
 
         if (!selectionMode) {
             Spacer(Modifier.height(4.dp))
-            Row(
+            if (availability != AnalyzerAvailability.AVAILABLE) {
+                Text(
+                    text = if (availability == AnalyzerAvailability.DOWNLOADABLE) {
+                        "Descarga el modelo arriba"
+                    } else {
+                        "Sin modelo: carga los datos a mano"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-                when (availability) {
-                    AnalyzerAvailability.AVAILABLE -> TextButton(
+                if (availability == AnalyzerAvailability.AVAILABLE) {
+                    TextButton(
                         onClick = onAnalyze,
                         enabled = !analyzing,
                     ) {
-                        Text(if (analyzing) "Leyendo…" else if (reading == null) "Analizar con Nano" else "Volver a leer")
+                        Text(
+                            if (analyzing) "Leyendo…" else if (reading == null) "Analizar con Nano" else "Volver a leer",
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
-
-                    AnalyzerAvailability.DOWNLOADABLE -> Text(
-                        text = "Descarga el modelo arriba",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-
-                    else -> Text(
-                        text = "Sin modelo: carga los datos a mano",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
                 }
                 if (reading != null && !reading.isNoise) {
-                    TextButton(onClick = { onUse(reading) }) { Text("Usar datos") }
+                    TextButton(onClick = { onUse(reading) }) { Text("Usar datos", maxLines = 1) }
                 }
                 TextButton(onClick = onDismiss) {
-                    Text("Descartar", color = MaterialTheme.colorScheme.error)
+                    Text("Descartar", color = MaterialTheme.colorScheme.error, maxLines = 1)
                 }
             }
         }

@@ -2,8 +2,11 @@ package dev.tubolsillo.app.ui.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -37,6 +40,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.tubolsillo.app.core.money.AmountNormalizer
@@ -71,7 +76,7 @@ private fun sourceLabel(source: String): String = when (source) {
  * Editor de la tasa VES + monitor de brecha cambiaria BCV vs USDT +
  * calculadora rápida de conversión para Pago Móvil.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun RatesScreen(
     onBack: () -> Unit,
@@ -163,12 +168,17 @@ fun RatesScreen(
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
                                     "Brecha BCV vs USDT",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
                                 )
+                                Spacer(Modifier.padding(start = 8.dp))
                                 Text(
                                     text = signedPercent(currentGap) +
                                         "  ($100 BCV = ${decimal2(usdtFor100Bcv)} USDT)",
@@ -177,6 +187,10 @@ fun RatesScreen(
                                         fontWeight = FontWeight.SemiBold,
                                     ),
                                     color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.End,
+                                    modifier = Modifier.widthIn(max = 170.dp),
                                 )
                             }
                             exchangeGap.change7Days?.let { change ->
@@ -220,7 +234,10 @@ fun RatesScreen(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
                         listOf(
                             "USD_BCV" to "$ BCV",
                             "EUR_BCV" to "€ BCV",
@@ -259,38 +276,35 @@ fun RatesScreen(
                         "$whole,${cents.toString().padStart(2, '0')}"
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column {
-                            Text(
-                                text = "Monto en Bolívares",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text = MoneyFormatter.formatMinor(vesMinor, "VES"),
-                                style = MaterialTheme.typography.titleLarge.copy(
-                                    fontFeatureSettings = TNUM,
-                                    fontWeight = FontWeight.Bold,
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "Monto en Bolívares",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = MoneyFormatter.formatMinor(vesMinor, "VES"),
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontFeatureSettings = TNUM,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                         TextButton(
                             onClick = {
                                 clipboard.setText(AnnotatedString(plainVesForCopy))
                                 copiedMsg = "Copiado: $plainVesForCopy Bs"
                             },
+                            modifier = Modifier.align(Alignment.End),
                         ) {
                             Icon(
                                 Icons.Filled.ContentCopy,
                                 contentDescription = null,
                                 modifier = Modifier.padding(end = 4.dp),
                             )
-                            Text("Copiar Bs")
+                            Text("Copiar Bs", maxLines = 1)
                         }
                     }
                     Text(
@@ -443,12 +457,19 @@ private fun RateRow(label: String, value: String, caption: String?) {
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                label,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
             caption?.let {
                 Text(
                     text = it,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -458,7 +479,12 @@ private fun RateRow(label: String, value: String, caption: String?) {
                 fontFeatureSettings = TNUM,
                 fontWeight = FontWeight.SemiBold,
             ),
-            modifier = Modifier.padding(start = 8.dp),
+            modifier = Modifier
+                .padding(start = 8.dp)
+                .widthIn(max = 130.dp),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.End,
         )
     }
 }

@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -46,6 +47,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.tubolsillo.app.core.db.dao.TransactionWithTags
 import dev.tubolsillo.app.core.db.entity.TagEntity
@@ -136,9 +139,13 @@ fun AccountDetailScreen(
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
-                        TextButton(onClick = { showNameEdit = true }) { Text("Renombrar") }
+                        TextButton(onClick = { showNameEdit = true }) {
+                            Text("Renombrar", maxLines = 1)
+                        }
                     }
                     val esBnpl = kind == AccountKind.BNPL
                     val bnplSinLimite = esBnpl && limitMinor == null
@@ -151,7 +158,7 @@ fun AccountDetailScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         Text(
                             text = (when {
                                 bnplSinLimite -> debtMinor
@@ -162,15 +169,21 @@ fun AccountDetailScreen(
                                 fontFeatureSettings = dev.tubolsillo.app.ui.theme.TNUM,
                                 fontWeight = FontWeight.Bold,
                             ),
-                            modifier = Modifier.weight(1f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                        TextButton(onClick = { showBalanceEdit = true }) {
+                        TextButton(
+                            onClick = { showBalanceEdit = true },
+                            modifier = Modifier.align(Alignment.End),
+                        ) {
                             Text(
-                                when {
+                                text = when {
                                     isBnplCashea(acc) && acc.creditLimitMinor != null -> "Editar disponible"
                                     isDebt -> "Editar deuda"
                                     else -> "Editar saldo"
-                                }
+                                },
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -421,8 +434,11 @@ private fun CreditFact(label: String, value: String) {
             text = label,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
+        Spacer(Modifier.size(8.dp))
         Text(
             text = value,
             style = MaterialTheme.typography.bodyMedium.copy(
@@ -430,6 +446,10 @@ private fun CreditFact(label: String, value: String) {
                 fontFeatureSettings = dev.tubolsillo.app.ui.theme.TNUM,
             ),
             color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.End,
+            modifier = Modifier.widthIn(max = 170.dp),
         )
     }
 }

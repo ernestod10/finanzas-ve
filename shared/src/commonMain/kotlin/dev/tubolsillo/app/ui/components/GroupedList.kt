@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -21,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.tubolsillo.app.ui.theme.TubolsilloColors
@@ -100,12 +102,16 @@ fun GroupHeaderAction(
                 letterSpacing = 0.6.sp,
             ),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
         Text(
             text = actionText,
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
             color = MaterialTheme.colorScheme.primary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .heightIn(min = 48.dp)
                 .clickable(onClick = onAction)
@@ -188,7 +194,12 @@ fun GroupRow(
                 content()
             }
             if (trailing != null) {
-                Box(modifier = Modifier.padding(start = 10.dp), contentAlignment = Alignment.Center) {
+                Box(
+                    modifier = Modifier
+                        .padding(start = 10.dp)
+                        .widthIn(max = 160.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
                     trailing()
                 }
             }

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -32,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.tubolsillo.app.core.money.MoneyFormatter
@@ -206,6 +208,8 @@ private fun TrendCard(stats: StatsData?) {
                         fontFeatureSettings = TNUM,
                     ),
                     color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             DeltaChip(
@@ -272,6 +276,8 @@ private fun DonutCard(stats: StatsData?) {
                         fontFeatureSettings = TNUM,
                     ),
                     color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             DeltaChip(
@@ -330,6 +336,7 @@ private fun DeltaChip(
         else -> TubolsilloColors.negative
     }
     Surface(
+        modifier = Modifier.widthIn(max = 130.dp),
         shape = TubolsilloShapes.chip,
         color = color.copy(alpha = 0.12f),
     ) {
@@ -344,12 +351,17 @@ private fun DeltaChip(
                     fontFeatureSettings = TNUM,
                 ),
                 color = color,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.End,
             )
             Text(
                 text = caption,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.End,
             )
         }
     }
@@ -441,8 +453,11 @@ private fun ForecastCard(liquidUsd: Double, monthlyNetUsd: Double) {
                         text = "En " + months + (if (months == 1) " mes" else " meses"),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
+                    Spacer(Modifier.width(8.dp))
                     Text(
                         text = MoneyFormatter.formatUsd(projected),
                         style = MaterialTheme.typography.bodyLarge.copy(
@@ -450,6 +465,10 @@ private fun ForecastCard(liquidUsd: Double, monthlyNetUsd: Double) {
                             fontFeatureSettings = TNUM,
                         ),
                         color = if (projected >= 0) TubolsilloColors.positive else TubolsilloColors.negative,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.widthIn(max = 140.dp),
                     )
                 }
             }

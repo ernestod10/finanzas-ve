@@ -29,6 +29,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Surface
 import dev.tubolsillo.app.core.money.MoneyFormatter
@@ -53,6 +54,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.tubolsillo.app.core.db.dao.TransactionWithTags
 import dev.tubolsillo.app.core.platform.rememberCsvExportPicker
@@ -347,6 +350,12 @@ fun TransactionsScreen(
                                 fontFeatureSettings = dev.tubolsillo.app.ui.theme.TNUM,
                             ),
                             color = if (net >= 0) TubolsilloColors.positive else TubolsilloColors.negative,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.End,
+                            modifier = Modifier
+                                .padding(end = 16.dp)
+                                .widthIn(max = 120.dp),
                         )
                     }
                 }
@@ -577,24 +586,26 @@ fun TransactionsScreen(
 @Composable
 private fun FilterSummaryCard(totals: TransactionFilterTotals, onClear: () -> Unit) {
     TubolsilloCard(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f)) {
+        Column {
+            Text(
+                text = if (totals.count == 1) "1 movimiento" else "${totals.count} movimientos",
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (totals.inUsd) {
                 Text(
-                    text = if (totals.count == 1) "1 movimiento" else "${totals.count} movimientos",
-                    style = MaterialTheme.typography.titleMedium,
+                    text = "Totales en USD",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (totals.inUsd) {
-                    Text(
-                        text = "Totales en USD",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
             }
             TextButton(
                 onClick = onClear,
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) { Text("Limpiar filtros") }
+                modifier = Modifier
+                    .align(Alignment.End)
+                    .heightIn(min = 48.dp),
+            ) { Text("Limpiar filtros", maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -634,12 +645,15 @@ private fun SummaryTotal(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
         )
         Text(
             text = value,
             style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = TNUM),
             color = color,
-            maxLines = 1,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -656,17 +670,21 @@ private fun DuplicateMatchesBanner(count: Int, onReview: () -> Unit) {
                         "$count movimientos se parecen a movimientos bancarios"
                     },
                     style = MaterialTheme.typography.titleSmall,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = "Revísalos para no contar el mismo gasto dos veces.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             TextButton(
                 onClick = onReview,
                 modifier = Modifier.heightIn(min = 48.dp),
-            ) { Text("Revisar") }
+            ) { Text("Revisar", maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
     }
 }
@@ -676,7 +694,7 @@ private fun AccountFilterChip(label: String, selected: Boolean, onClick: () -> U
     FilterChip(
         selected = selected,
         onClick = onClick,
-        label = { Text(label, maxLines = 1) },
+        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         shape = RoundedCornerShape(50),
         modifier = Modifier.heightIn(min = 48.dp),
         colors = FilterChipDefaults.filterChipColors(

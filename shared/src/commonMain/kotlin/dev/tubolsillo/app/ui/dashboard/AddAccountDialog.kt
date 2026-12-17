@@ -46,6 +46,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.tubolsillo.app.core.money.AmountNormalizer
@@ -329,7 +330,7 @@ fun AddAccountDialog(
                 color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onDismiss) { Text("Cancelar") }
+                TextButton(onClick = onDismiss) { Text("Cancelar", maxLines = 1) }
                 Spacer(Modifier.width(8.dp))
                 PrimaryButton(
                     enabled = canSave,
@@ -346,7 +347,12 @@ fun AddAccountDialog(
                         onSave(institution, name.trim(), kind, currencyCode, initial, limitMinor, colorHex)
                     },
                 ) {
-                    Text(if (isDebt) "Crear tarjeta" else "Crear cuenta")
+                    Text(
+                        text = if (isDebt) "Crear tarjeta" else "Crear cuenta",
+                        maxLines = 2,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                    )
                 }
             }
         }

@@ -127,7 +127,7 @@ fun ClassifierScreen(
                                 Text(
                                     text = proposal.merchantType ?: proposal.description.take(46),
                                     style = MaterialTheme.typography.bodyMedium,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
@@ -135,6 +135,8 @@ fun ClassifierScreen(
                                         MoneyFormatter.formatMinor(proposal.amountMinor, proposal.currency),
                                     style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = TNUM),
                                     color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                             IconButton(onClick = { viewModel.remove(proposal.txId) }) {
@@ -187,6 +189,8 @@ fun ClassifierScreen(
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                 color = if (selected) MaterialTheme.colorScheme.primary
                                 else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
                             if (selected) {

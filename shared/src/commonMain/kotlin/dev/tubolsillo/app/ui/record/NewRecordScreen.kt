@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -53,6 +56,8 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.tubolsillo.app.core.money.AmountNormalizer
 import dev.tubolsillo.app.core.money.Currency
@@ -85,7 +90,7 @@ import kotlin.math.abs
  * Guarda con `DashboardViewModel.addManualTransaction`, que ya conoce el
  * agendado de cuotas de Cashea; la captura automática no interviene.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun NewRecordScreen(
     initialIncome: Boolean,
@@ -551,8 +556,10 @@ fun NewRecordScreen(
                 text = "Nuevo registro",
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                textAlign = TextAlign.Center,
             )
             TextButton(
                 enabled = canSave && !saving && pendingMatches.isEmpty() && !combining,
@@ -577,6 +584,8 @@ fun NewRecordScreen(
                         text = "Borrador recuperado",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
                     TextButton(
@@ -631,27 +640,35 @@ fun NewRecordScreen(
             shape = TubolsilloShapes.field,
             modifier = Modifier.fillMaxWidth(),
         )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = when {
-                    analyzerAvailability == dev.tubolsillo.app.domain.ai.AnalyzerAvailability.UNAVAILABLE ->
-                        "Requiere Gemini Nano"
+        val interpretStatus = when {
+            analyzerAvailability == dev.tubolsillo.app.domain.ai.AnalyzerAvailability.UNAVAILABLE ->
+                "Requiere Gemini Nano"
 
-                    interpreting -> "Interpretando…"
-                    else -> ""
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(
-                onClick = { viewModel.interpretEntry(describeText) },
-                enabled = describeText.isNotBlank() && !interpreting,
-            ) { Text("Interpretar") }
-            TextButton(onClick = scanReceipt) { Text("Escanear factura") }
+            interpreting -> "Interpretando…"
+            else -> ""
+        }
+        Column(modifier = Modifier.fillMaxWidth()) {
+            if (interpretStatus.isNotEmpty()) {
+                Text(
+                    text = interpretStatus,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    onClick = { viewModel.interpretEntry(describeText) },
+                    enabled = describeText.isNotBlank() && !interpreting,
+                ) { Text("Interpretar", maxLines = 1) }
+                TextButton(onClick = scanReceipt) { Text("Escanear factura", maxLines = 1) }
+            }
         }
         scanError?.let { message ->
             Text(
@@ -670,13 +687,15 @@ fun NewRecordScreen(
                     text = message,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
                 TextButton(
                     onClick = { triggerSave(lastSaveCloseAfter) },
                     enabled = canSave && !saving && pendingMatches.isEmpty() && !combining,
                     modifier = Modifier.heightIn(min = 48.dp),
-                ) { Text("Reintentar") }
+                ) { Text("Reintentar", maxLines = 1) }
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -822,12 +841,16 @@ fun NewRecordScreen(
                     text = "Agendar cuotas cada 15 días (se ven en Créditos)",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
             }
             if (casheaEnabled) {
-                Row(
+                FlowRow(
                     modifier = Modifier.padding(top = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     listOf(3, 6, 9, 12).forEach { option ->
                         androidx.compose.material3.FilterChip(
@@ -935,11 +958,15 @@ fun NewRecordScreen(
                                     text = bank.description.ifBlank { "Movimiento bancario" },
                                     style = MaterialTheme.typography.bodyLarge,
                                     color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
                                     text = bankAccountName + " · " + formatDate(bank.occurredAt),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                                 MoneyText(
                                     amountMinor = bank.amountMinor,
@@ -1033,7 +1060,12 @@ fun NewRecordScreen(
                                 .padding(vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(acc.name, modifier = Modifier.weight(1f))
+                            Text(
+                                text = acc.name,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
                             Text(
                                 text = acc.currency,
                                 style = MaterialTheme.typography.bodySmall,
@@ -1191,6 +1223,9 @@ private fun SegmentOption(
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 color = if (selected) MaterialTheme.colorScheme.onPrimary
                 else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
             )
         }
     }
@@ -1222,12 +1257,18 @@ private fun SelectorRow(
                 text = label,
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
             Text(
                 text = value,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.End,
+                modifier = Modifier.widthIn(max = 110.dp),
             )
         }
     }
@@ -1291,7 +1332,9 @@ private fun DateChip(
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                 color = if (selected) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
             )
         }
     }
@@ -1319,6 +1362,8 @@ private fun CategoryOption(
                 style = MaterialTheme.typography.bodyLarge,
                 color = if (selected) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
             if (selected) {
@@ -1326,6 +1371,7 @@ private fun CategoryOption(
                     text = "Elegida",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
                 )
             }
         }

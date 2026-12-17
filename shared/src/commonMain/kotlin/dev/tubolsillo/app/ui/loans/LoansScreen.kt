@@ -3,6 +3,8 @@ package dev.tubolsillo.app.ui.loans
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
@@ -44,6 +47,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.tubolsillo.app.core.db.entity.AccountEntity
 import dev.tubolsillo.app.core.db.entity.TransactionEntity
@@ -298,14 +303,23 @@ private fun TotalRow(
         Text(
             text = label,
             style = MaterialTheme.typography.bodyLarge,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        Column(horizontalAlignment = Alignment.End) {
+        Spacer(Modifier.size(8.dp))
+        Column(
+            modifier = Modifier.widthIn(max = 160.dp),
+            horizontalAlignment = Alignment.End,
+        ) {
             if (loans.isEmpty()) {
                 Text(
                     text = emptyLabel,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.End,
                 )
             } else {
                 val byCurrency = loans.groupBy { it.currency }
@@ -319,12 +333,16 @@ private fun TotalRow(
                         fontWeight = FontWeight.Bold,
                     ),
                     color = color,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.End,
                 )
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LoanRow(
     loan: PersonalLoanView,
@@ -345,24 +363,37 @@ private fun LoanRow(
                 Text(
                     text = loan.personName,
                     style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = statusLabel(loan),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-            Column(horizontalAlignment = Alignment.End) {
+            Spacer(Modifier.size(8.dp))
+            Column(
+                modifier = Modifier.widthIn(max = 140.dp),
+                horizontalAlignment = Alignment.End,
+            ) {
                 MoneyText(
                     amountMinor = loan.remainingMinor,
                     currency = loan.currency,
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    maxLines = 2,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.widthIn(max = 140.dp),
                 )
                 Text(
                     text = if (loan.isOpen) "pendiente" else "saldo",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.End,
                 )
             }
         }
@@ -389,21 +420,22 @@ private fun LoanRow(
                 maxLines = 2,
             )
         }
-        Row(
+        FlowRow(
             horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth(),
         ) {
             if (loan.isOpen) {
                 TextButton(onClick = onPay) {
-                    Text(if (loan.isLent) "Registrar cobro" else "Registrar pago")
+                    Text(if (loan.isLent) "Registrar cobro" else "Registrar pago", maxLines = 1)
                 }
-                TextButton(onClick = onSettle) { Text("Saldado") }
+                TextButton(onClick = onSettle) { Text("Saldado", maxLines = 1) }
                 if (onForgive != null) {
-                    TextButton(onClick = onForgive) { Text("Perdonar") }
+                    TextButton(onClick = onForgive) { Text("Perdonar", maxLines = 1) }
                 }
             } else {
-                TextButton(onClick = onOpen) { Text("Ver detalle") }
+                TextButton(onClick = onOpen) { Text("Ver detalle", maxLines = 1) }
             }
         }
     }
@@ -450,11 +482,19 @@ private fun DetailDialog(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Pendiente", modifier = Modifier.weight(1f))
+                    Text(
+                        text = "Pendiente",
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
                     MoneyText(
                         amountMinor = loan.remainingMinor,
                         currency = loan.currency,
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        maxLines = 2,
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.widthIn(max = 150.dp),
                     )
                 }
                 Text(
@@ -501,9 +541,12 @@ private fun DetailDialog(
                                 amountMinor = payment.amountMinor,
                                 currency = payment.currency,
                                 style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 2,
+                                textAlign = TextAlign.End,
+                                modifier = Modifier.widthIn(max = 110.dp),
                             )
                             TextButton(onClick = { onDeletePayment(payment) }) {
-                                Text("Borrar", color = MaterialTheme.colorScheme.error)
+                                Text("Borrar", color = MaterialTheme.colorScheme.error, maxLines = 1)
                             }
                         }
                     }
@@ -535,7 +578,7 @@ private enum class LoanMode { NONE, ACCOUNT, LINK }
 
 private enum class PaymentMode { ACCOUNT, LINK, MARK }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun AddLoanSheet(
     accounts: List<AccountEntity>,
@@ -607,7 +650,10 @@ private fun AddLoanSheet(
         ) {
             Text("Nuevo préstamo", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 FilterChip(
                     selected = direction == LoanDirection.LENT,
                     onClick = { direction = LoanDirection.LENT; selectedTx = null },
@@ -632,8 +678,9 @@ private fun AddLoanSheet(
                     .testTag(TestTags.LOAN_PERSON),
             )
             if (personNames.isNotEmpty()) {
-                Row(
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.padding(top = 6.dp),
                 ) {
                     personNames.take(5).forEach { name ->
@@ -646,8 +693,9 @@ private fun AddLoanSheet(
                     }
                 }
             }
-            Row(
+            FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.padding(top = 8.dp),
             ) {
                 listOf("USD", "VES").forEach { code ->
@@ -676,6 +724,9 @@ private fun AddLoanSheet(
                 Text(
                     text = "Tiene vencimiento",
                     style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
             }
             if (hasDue) {
@@ -1004,11 +1055,18 @@ private fun AccountChoice(
         RadioButton(selected = selected, onClick = null)
         Spacer(Modifier.size(8.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(account.name, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                text = account.name,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
             Text(
                 text = account.currency + moneySuffix(account),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         }
         if (selected) {
@@ -1058,16 +1116,24 @@ private fun CandidateList(
                         text = candidate.accountName + " · " + formatDate(candidate.occurredAt),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         text = candidate.description,
                         style = MaterialTheme.typography.bodyMedium,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
+                Spacer(Modifier.size(8.dp))
                 Text(
                     text = MoneyFormatter.formatMinor(abs(candidate.amountMinor), candidate.currency),
                     style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = TNUM),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.widthIn(max = 110.dp),
                 )
             }
         }

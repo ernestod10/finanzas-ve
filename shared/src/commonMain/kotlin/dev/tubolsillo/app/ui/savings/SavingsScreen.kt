@@ -3,6 +3,8 @@ package dev.tubolsillo.app.ui.savings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -34,6 +37,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -207,6 +212,7 @@ fun SavingsScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun GoalRow(
     goal: SavingsGoalView,
@@ -223,12 +229,19 @@ private fun GoalRow(
     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(goal.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+                Text(
+                    text = goal.name,
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 Text(
                     text = MoneyFormatter.formatMinor(goal.savedMinor, goal.currency) + " de " +
                         MoneyFormatter.formatMinor(goal.targetMinor, goal.currency),
                     style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = dev.tubolsillo.app.ui.theme.TNUM),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             Text(
@@ -236,6 +249,10 @@ private fun GoalRow(
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = if (goal.isComplete) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.End,
+                modifier = Modifier.widthIn(max = 90.dp),
             )
         }
         Spacer(Modifier.height(8.dp))
@@ -267,14 +284,18 @@ private fun GoalRow(
                 else -> MaterialTheme.colorScheme.onSurfaceVariant
             },
         )
-        Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+        FlowRow(
+            horizontalArrangement = Arrangement.End,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
             TextButton(onClick = onDelete) {
-                Text("Eliminar", color = MaterialTheme.colorScheme.error)
+                Text("Eliminar", color = MaterialTheme.colorScheme.error, maxLines = 1)
             }
             if (!goal.isComplete && suggestion != null) {
-                TextButton(onClick = onQuickContribute) { Text("Aportar este mes") }
+                TextButton(onClick = onQuickContribute) { Text("Aportar este mes", maxLines = 1) }
             }
-            TextButton(onClick = onContribute) { Text("Apartar") }
+            TextButton(onClick = onContribute) { Text("Apartar", maxLines = 1) }
         }
         if (autoContribution != null || !goal.isComplete) {
             Row(
@@ -285,6 +306,8 @@ private fun GoalRow(
                     Text(
                         text = "Aporte mensual automático",
                         style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     if (autoContribution != null) {
                         Text(
@@ -299,6 +322,8 @@ private fun GoalRow(
                                 fontFeatureSettings = dev.tubolsillo.app.ui.theme.TNUM,
                             ),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -416,6 +441,7 @@ private fun GoalCurrencyChoice(code: String, selected: Boolean, onClick: () -> U
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ContributeDialog(
     goal: SavingsGoalView,
@@ -452,8 +478,9 @@ private fun ContributeDialog(
                     modifier = Modifier.padding(top = 8.dp),
                 )
                 // Montos redondos: casi todos los aportes son 10/25/50.
-                Row(
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.padding(top = 8.dp),
                 ) {
                     listOf(10, 25, 50, 100).forEach { quick ->
@@ -514,8 +541,9 @@ private fun ContributeDialog(
                     }
                     val balance = chosen?.lastBalanceMinor
                     if (chosen != null && balance != null && debitMinor != null) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
+                        FlowRow(
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.padding(top = 4.dp),
                         ) {
                             Text(
@@ -529,11 +557,14 @@ private fun ContributeDialog(
                                 style = MaterialTheme.typography.bodySmall,
                                 showSign = false,
                                 colorize = true,
+                                maxLines = 2,
                             )
                             Text(
                                 text = " en " + chosen.name,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -691,6 +722,8 @@ private fun AccountChoice(
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                 color = if (selected) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
             if (detail != null) {
                 Text(

@@ -26,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.tubolsillo.app.data.source.portal.PortalImportResult
 import dev.tubolsillo.app.domain.model.Institution
@@ -119,6 +120,8 @@ private fun BankPortalRow(
                     text = state.institution.displayName,
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = statusLabel(state),
@@ -128,12 +131,16 @@ private fun BankPortalRow(
                         LinkStatus.EXPIRED -> MaterialTheme.colorScheme.error
                         LinkStatus.UNLINKED -> MaterialTheme.colorScheme.onSurfaceVariant
                     },
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 health?.lastError?.let { error ->
                     Text(
                         text = "Último error: $error",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -222,9 +229,11 @@ private fun MessageCard(message: PortalMessage, onDismiss: () -> Unit) {
                     is PortalMessage.Imported -> importSummary(message.institution, message.result)
                 },
                 style = MaterialTheme.typography.bodyMedium,
+                maxLines = 5,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            TextButton(onClick = onDismiss) { Text("Aceptar") }
+            TextButton(onClick = onDismiss) { Text("Aceptar", maxLines = 1) }
         }
     }
 }

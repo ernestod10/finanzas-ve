@@ -103,7 +103,7 @@ fun CaptureSetupBanner(modifier: Modifier = Modifier) {
                 )
             }
             TextButton(onClick = { permissions.openNotificationAccessSettings() }) {
-                Text("Activar")
+                Text("Activar", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             IconButton(
                 onClick = {

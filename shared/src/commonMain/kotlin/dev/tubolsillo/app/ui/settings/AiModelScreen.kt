@@ -1,7 +1,10 @@
 package dev.tubolsillo.app.ui.settings
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.tubolsillo.app.core.platform.openUrl
 import dev.tubolsillo.app.core.platform.rememberModelImportPicker
@@ -210,17 +214,27 @@ private fun ModelRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
             )
         }
-        TextButton(onClick = onAction, enabled = enabled) { Text(action) }
+        TextButton(onClick = onAction, enabled = enabled) {
+            Text(action, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CatalogRow(
     model: LocalModel,
@@ -243,12 +257,16 @@ private fun CatalogRow(
                 text = model.name,
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = if (isRecommended) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
             Text(
                 text = model.sizeMb.toString() + " MB",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         }
         Text(
@@ -282,19 +300,23 @@ private fun CatalogRow(
                 modifier = Modifier.padding(top = 3.dp),
             )
         } else {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
                 TextButton(
                     onClick = onDownload,
                     enabled = !status.hasLocalModel,
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 0.dp),
                 ) {
-                    Text("Descargar (" + model.sizeMb + " MB)")
+                    Text("Descargar (" + model.sizeMb + " MB)", maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
-                Spacer(Modifier.weight(1f))
                 TextButton(
                     onClick = onOpen,
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 0.dp),
-                ) { Text("Enlace ↗") }
+                ) { Text("Enlace ↗", maxLines = 1) }
             }
         }
     }
