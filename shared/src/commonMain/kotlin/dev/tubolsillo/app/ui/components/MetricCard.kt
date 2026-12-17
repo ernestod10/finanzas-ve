@@ -94,7 +94,8 @@ fun MetricCard(
                     false -> TubolsilloColors.negative
                     null -> MaterialTheme.colorScheme.onSurfaceVariant
                 },
-                maxLines = 1,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }

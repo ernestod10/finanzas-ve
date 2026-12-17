@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
@@ -27,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.tubolsillo.app.core.db.dao.TransactionWithTags
@@ -112,7 +114,10 @@ fun TxRow(
                 }
             }
             androidx.compose.foundation.layout.Spacer(Modifier.width(10.dp))
-            Column(horizontalAlignment = Alignment.End) {
+            Column(
+                modifier = Modifier.widthIn(max = 132.dp),
+                horizontalAlignment = Alignment.End,
+            ) {
                 Text(
                     text = (if (negative) "−" else "+") + MoneyFormatter.formatMinor(
                         minor = kotlin.math.abs(tx.transaction.amountMinor),
@@ -125,12 +130,18 @@ fun TxRow(
                     ),
                     color = if (negative) MaterialTheme.colorScheme.onSurface
                     else TubolsilloColors.positive,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.End,
                 )
                 if (tx.transaction.currency != "USD" && frozenUsd != null && frozenUsd != 0L) {
                     Text(
                         text = "≈ " + MoneyFormatter.formatMinor(kotlin.math.abs(frozenUsd), "USD"),
                         style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = TNUM),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.End,
                     )
                 }
             }

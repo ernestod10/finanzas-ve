@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import dev.tubolsillo.app.core.money.MoneyFormatter
 import dev.tubolsillo.app.ui.theme.TNUM
@@ -27,6 +28,7 @@ fun MoneyText(
     showSign: Boolean = false,
     colorize: Boolean = false,
     maxLines: Int = 1,
+    textAlign: TextAlign? = null,
 ) {
     val negative = amountMinor < 0
     val sign = when {
@@ -46,6 +48,7 @@ fun MoneyText(
         color = color,
         maxLines = maxLines,
         overflow = TextOverflow.Ellipsis,
+        textAlign = textAlign,
         modifier = modifier,
     )
 }

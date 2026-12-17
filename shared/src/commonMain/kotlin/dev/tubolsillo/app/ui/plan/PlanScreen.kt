@@ -4,12 +4,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronLeft
@@ -32,6 +35,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.tubolsillo.app.core.money.MoneyFormatter
 import dev.tubolsillo.app.core.time.MonthBuckets
@@ -61,6 +66,7 @@ import org.koin.compose.viewmodel.koinViewModel
  * El orden de la lista es por urgencia: primero lo vencido, después los gastos
  * (lo accionable), y al final los ingresos.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PlanScreen(
     onBack: () -> Unit,
@@ -122,32 +128,51 @@ fun PlanScreen(
                                 color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
                             )
                         }
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { selected = line }
                                 .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(line.label, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        line.label,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = dev.tubolsillo.app.ui.components.dayLabel(line.occursAt) +
+                                            if (line.isOverdue) " · vencida" else "",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (line.isOverdue) MaterialTheme.colorScheme.error
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Spacer(Modifier.size(8.dp))
                                 Text(
-                                    text = dev.tubolsillo.app.ui.components.dayLabel(line.occursAt) +
-                                        if (line.isOverdue) " · vencida" else "",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (line.isOverdue) MaterialTheme.colorScheme.error
-                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    text = dev.tubolsillo.app.core.money.MoneyFormatter
+                                        .formatMinor(line.amountMinor, line.currencyCode),
+                                    style = MaterialTheme.typography.bodyLarge.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.End,
+                                    modifier = Modifier.widthIn(max = 120.dp),
                                 )
                             }
-                            Text(
-                                text = dev.tubolsillo.app.core.money.MoneyFormatter
-                                    .formatMinor(line.amountMinor, line.currencyCode),
-                                style = MaterialTheme.typography.bodyLarge.copy(
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                            )
-                            TextButton(onClick = { viewModel.setStatus(line.itemId, PlanStatus.PAID) }) {
-                                Text("Pagado")
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                TextButton(onClick = { viewModel.setStatus(line.itemId, PlanStatus.PAID) }) {
+                                    Text("Pagado", maxLines = 1)
+                                }
                             }
                         }
                     }
@@ -172,41 +197,62 @@ fun PlanScreen(
                                 color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
                             )
                         }
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(suggestion.merchant, style = MaterialTheme.typography.bodyLarge)
-                                Text(
-                                    text = "Próximo " +
-                                        dev.tubolsillo.app.ui.components.dayLabel(suggestion.nextAt) +
-                                        " · cada " + suggestion.periodDays + " días",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                if (suggestion.priceIncreased) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Subió de " + dev.tubolsillo.app.core.money.MoneyFormatter
-                                            .formatMinor(
-                                                suggestion.previousAmountMinor ?: 0L,
-                                                suggestion.currency,
-                                            ) + " a " + dev.tubolsillo.app.core.money.MoneyFormatter
-                                            .formatMinor(suggestion.amountMinor, suggestion.currency),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.error,
+                                        suggestion.merchant,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
+                                    Text(
+                                        text = "Próximo " +
+                                            dev.tubolsillo.app.ui.components.dayLabel(suggestion.nextAt) +
+                                            " · cada " + suggestion.periodDays + " días",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (suggestion.priceIncreased) {
+                                        Text(
+                                            text = "Subió de " + dev.tubolsillo.app.core.money.MoneyFormatter
+                                                .formatMinor(
+                                                    suggestion.previousAmountMinor ?: 0L,
+                                                    suggestion.currency,
+                                                ) + " a " + dev.tubolsillo.app.core.money.MoneyFormatter
+                                                .formatMinor(suggestion.amountMinor, suggestion.currency),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.error,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
+                                Spacer(Modifier.size(8.dp))
+                                Text(
+                                    text = dev.tubolsillo.app.core.money.MoneyFormatter
+                                        .formatMinor(suggestion.amountMinor, suggestion.currency),
+                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.End,
+                                    modifier = Modifier.widthIn(max = 120.dp),
+                                )
                             }
-                            Text(
-                                text = dev.tubolsillo.app.core.money.MoneyFormatter
-                                    .formatMinor(suggestion.amountMinor, suggestion.currency),
-                                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-                            )
-                            TextButton(onClick = { viewModel.addSubscription(suggestion) }) {
-                                Text("Al plan")
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                TextButton(onClick = { viewModel.addSubscription(suggestion) }) {
+                                    Text("Al plan", maxLines = 1)
+                                }
                             }
                         }
                     }
@@ -422,6 +468,8 @@ private fun PlanHero(plan: PlanMonthData) {
             text = MoneyFormatter.formatUsd(plan.pendingExpenseUsd),
             style = MaterialTheme.typography.displayMedium.copy(fontFeatureSettings = TNUM),
             color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
         )
         Text(
             text = plan.settledCount.toString() + " de " + plan.totalCount + " en orden" +
@@ -429,6 +477,8 @@ private fun PlanHero(plan: PlanMonthData) {
             style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = TNUM),
             color = if (plan.overdueCount > 0) MaterialTheme.colorScheme.error
             else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
         )
         if (plan.estimatedExpenseUsd > 0) {
             Spacer(Modifier.height(10.dp))
@@ -465,18 +515,27 @@ private fun ComparisonRow(
             )
         },
         trailing = {
-            Column(horizontalAlignment = Alignment.End) {
+            Column(
+                modifier = Modifier.widthIn(max = 130.dp),
+                horizontalAlignment = Alignment.End,
+            ) {
                 Text(
                     text = MoneyFormatter.formatUsd(actualUsd),
                     style = MaterialTheme.typography.bodyLarge.copy(
                         fontFeatureSettings = TNUM,
                         fontWeight = FontWeight.SemiBold,
                     ),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.End,
                 )
                 Text(
                     text = signed(delta),
                     style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = TNUM),
                     color = deltaColor,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.End,
                 )
             }
         },
@@ -505,7 +564,10 @@ private fun PlanLineRow(
         onClick = onClick,
         leading = { StatusGlyph(line) },
         trailing = {
-            Column(horizontalAlignment = Alignment.End) {
+            Column(
+                modifier = Modifier.widthIn(max = 130.dp),
+                horizontalAlignment = Alignment.End,
+            ) {
                 Text(
                     text = (if (line.kind == PlanKind.INCOME) "+" else "−") +
                         MoneyFormatter.formatMinor(line.amountMinor, line.currencyCode),
@@ -515,20 +577,33 @@ private fun PlanLineRow(
                     ),
                     color = if (line.kind == PlanKind.INCOME) MaterialTheme.colorScheme.primary
                     else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.End,
                 )
                 Text(
                     text = stateLabel(line),
                     style = MaterialTheme.typography.bodySmall,
                     color = stateColor(line),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.End,
                 )
             }
         },
         content = {
-            Text(text = line.label, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                text = line.label,
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
             Text(
                 text = metaLabel(line, categoryName),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
             line.suggestion?.let { suggestion ->
                 SuggestionHint(

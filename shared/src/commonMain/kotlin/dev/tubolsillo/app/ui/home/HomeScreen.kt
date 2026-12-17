@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -61,6 +62,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.tubolsillo.app.core.money.MoneyFormatter
@@ -137,6 +139,8 @@ private fun HomeCreditsCard(
                     else overview.items.size.toString() + " deudas",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             Spacer(Modifier.height(6.dp))
@@ -148,6 +152,8 @@ private fun HomeCreditsCard(
                         fontFeatureSettings = dev.tubolsillo.app.ui.theme.TNUM,
                     ),
                     color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             next?.dueAt?.let { due ->
@@ -157,6 +163,8 @@ private fun HomeCreditsCard(
                         (next.dueAmountMinor?.let { " · " + dev.tubolsillo.app.core.money.MoneyFormatter.formatMinor(it, next.currency) } ?: ""),
                     style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = TNUM),
                     color = MaterialTheme.colorScheme.primary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -789,6 +797,8 @@ private fun RateTile(
     caption: String? = null,
     modifier: Modifier = Modifier,
 ) {
+    val parts = rateTileParts(value)
+    val footer = listOfNotNull(parts.symbol, caption).joinToString(" · ").ifEmpty { null }
     Surface(
         modifier = modifier,
         shape = TubolsilloShapes.tile,
@@ -804,10 +814,11 @@ private fun RateTile(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
                 maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = value,
+                text = parts.number,
                 style = MaterialTheme.typography.titleSmall.copy(
                     fontWeight = FontWeight.Bold,
                     fontFeatureSettings = TNUM,
@@ -815,9 +826,9 @@ private fun RateTile(
                 color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center,
                 maxLines = 2,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                overflow = TextOverflow.Ellipsis,
             )
-            caption?.let {
+            footer?.let {
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = it,
@@ -825,7 +836,7 @@ private fun RateTile(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                     maxLines = 3,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -958,6 +969,7 @@ private fun UpcomingDueCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                Spacer(Modifier.width(8.dp))
                 Text(
                     text = MoneyFormatter.formatMinor(item.amountMinor, item.currency),
                     style = MaterialTheme.typography.titleSmall.copy(
@@ -965,6 +977,10 @@ private fun UpcomingDueCard(
                         fontFeatureSettings = TNUM,
                     ),
                     color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.widthIn(max = 130.dp),
                 )
             }
             if (index != items.lastIndex) {
@@ -992,6 +1008,7 @@ private fun UpcomingDueCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
+                Spacer(Modifier.width(8.dp))
                 Text(
                     text = MoneyFormatter.formatMinor(total, items.first().currency),
                     style = MaterialTheme.typography.titleSmall.copy(
@@ -999,6 +1016,10 @@ private fun UpcomingDueCard(
                         fontFeatureSettings = TNUM,
                     ),
                     color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.widthIn(max = 130.dp),
                 )
             }
         }
@@ -1053,12 +1074,16 @@ private fun BalanceCard(
                 fontFeatureSettings = TNUM,
             ),
             color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.height(2.dp))
         Text(
             text = "≈ " + MoneyFormatter.formatMinor((assetsUsd * vesPerDollar * 100).toLong(), "VES"),
             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = TNUM),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
         )
         // El "te queda" vive en la misma tarjeta: dos cifras grandes compitiendo
         // era el principal ruido de Inicio.
@@ -1088,6 +1113,8 @@ private fun BalanceCard(
                             fontFeatureSettings = TNUM,
                         ),
                         color = MaterialTheme.colorScheme.primary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         text = if (hidden) "Comprometido este mes"
@@ -1184,13 +1211,20 @@ private fun SafeRow(label: String, value: String, bold: Boolean = false) {
             text = label,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
+        Spacer(Modifier.width(8.dp))
         Text(
             text = value,
             style = (if (bold) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodySmall)
                 .copy(fontFeatureSettings = TNUM),
             color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.End,
+            modifier = Modifier.widthIn(max = 140.dp),
         )
     }
 }
@@ -1265,14 +1299,17 @@ private fun BackupStatusRow(
                     style = MaterialTheme.typography.bodySmall,
                     color = if (status.warning) MaterialTheme.colorScheme.error
                     else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
                 if (!status.enabled) {
+                    Spacer(Modifier.width(8.dp))
                     TextButton(
                         onClick = onConfigure,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                         modifier = Modifier.heightIn(min = 48.dp),
-                    ) { Text("Configurar") }
+                    ) { Text("Configurar", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
             }
             healthLine?.let { line ->
@@ -1506,6 +1543,7 @@ private fun PlanCard(plan: PlanMonthData?, onOpenPlan: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            Spacer(Modifier.width(8.dp))
             Text(
                 text = MoneyFormatter.formatUsd(pending),
                 style = MaterialTheme.typography.titleLarge.copy(
@@ -1514,6 +1552,10 @@ private fun PlanCard(plan: PlanMonthData?, onOpenPlan: () -> Unit) {
                 ),
                 color = if (plan.overdueCount > 0) MaterialTheme.colorScheme.error
                 else MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.End,
+                modifier = Modifier.widthIn(max = 140.dp),
             )
         }
         Spacer(Modifier.height(10.dp))
@@ -1564,26 +1606,27 @@ private fun BudgetCard(
             val over = limit != null && row.spentUsd > limit
             val muted = BudgetAlerts.muteKey(month, row.tagName) in mutedKeys
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { onEdit(row) }
                     .padding(vertical = 2.dp),
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = row.tagName,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (muted) {
                     Text(
-                        text = row.tagName,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        text = "Silenciada este mes",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    if (muted) {
-                        Text(
-                            text = "Silenciada este mes",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
                 }
                 Text(
                     text = if (limit != null) {
@@ -1594,6 +1637,8 @@ private fun BudgetCard(
                     style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = TNUM),
                     color = if (over) MaterialTheme.colorScheme.error
                     else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             Spacer(Modifier.height(6.dp))
@@ -1747,7 +1792,12 @@ private fun CreditsTabContent(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(text = item.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+                        Text(
+                            text = item.name,
+                            style = MaterialTheme.typography.bodyLarge,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                         Text(
                             text = buildString {
                                 append(dev.tubolsillo.app.domain.model.Institution.fromKey(item.institutionKey).displayName)
@@ -1759,10 +1809,15 @@ private fun CreditsTabContent(
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Column(horizontalAlignment = Alignment.End) {
+                    Spacer(Modifier.width(8.dp))
+                    Column(
+                        modifier = Modifier.widthIn(max = 130.dp),
+                        horizontalAlignment = Alignment.End,
+                    ) {
                         Text(
                             text = when {
                                 item.availableMinor != null -> "Disponible"
@@ -1771,6 +1826,9 @@ private fun CreditsTabContent(
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.End,
                         )
                         Text(
                             text = when {
@@ -1790,6 +1848,9 @@ private fun CreditsTabContent(
                             color = if (item.availableMinor != null)
                                 MaterialTheme.colorScheme.onSurface
                             else dev.tubolsillo.app.ui.theme.TubolsilloColors.negative,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.End,
                         )
                         if (item.availableMinor != null) {
                             Text(
@@ -1800,6 +1861,9 @@ private fun CreditsTabContent(
                                     fontFeatureSettings = dev.tubolsillo.app.ui.theme.TNUM
                                 ),
                                 color = dev.tubolsillo.app.ui.theme.TubolsilloColors.negative,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.End,
                             )
                         }
                     }
